@@ -1,6 +1,6 @@
 [Version]
 Signature="$Windows NT$"
-Provider="pWhelk"
+Provider="rmrf"
 CESignature="$Windows CE$"
 
 [CEStrings]

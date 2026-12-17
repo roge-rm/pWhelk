@@ -12,9 +12,11 @@ Get the SH3 CAB or portable ZIP from [Releases](https://github.com/roge-rm/pWhel
 
 Copy the CAB to the palmtop or its storage card and open it from Explorer. Accept the default installation folder, then launch pWhelk from Start > Programs. For an upgrade, close pWhelk before opening the new CAB.
 
+If Remove Programs lists `pWhelk pWhelk` from an older CAB, remove that entry before installing the new CAB. Your saved connections stay in `\pWhelk`.
+
 To run from a card, extract the ZIP on your computer and copy `pWhelk.exe` to the card. Open it from Explorer. The ZIP also has the SSH seed tool for your computer.
 
-To remove the CAB installation, choose pWhelk in Control Panel > Remove Programs. Keep or remove `\pWhelk` separately. It contains your connection settings, saved SSH host keys and identity paths.
+To remove the CAB installation, choose rmrf pWhelk in Control Panel > Remove Programs. Keep or remove `\pWhelk` separately. It contains your connection settings, saved SSH host keys and identity paths.
 
 ## Connections
 
