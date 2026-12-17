@@ -10,9 +10,9 @@ MBED_VERSION = 3.6.8
 MBED_TLS = $(SSH_OUT)/mbedtls-$(MBED_VERSION)
 MBED_ARCHIVE = $(MBED_TLS).tar.bz2
 MBED_SHA256 = bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
-MBED_SOURCES = aes asn1parse asn1write bignum bignum_core chacha20 chachapoly cipher cipher_wrap \
+MBED_SOURCES = aes asn1parse asn1write bignum bignum_core chacha20 chachapoly cipher cipher_wrap cmac \
 	constant_time ctr_drbg ecdh ecdsa ecp ecp_curves gcm md oid pk pk_ecc pk_wrap pkparse \
-	platform platform_util poly1305 psa_crypto psa_crypto_aead psa_crypto_cipher \
+	pkcs5 platform platform_util poly1305 psa_crypto psa_crypto_aead psa_crypto_cipher \
 	psa_crypto_client psa_crypto_driver_wrappers_no_static psa_crypto_ecp psa_crypto_hash \
 	psa_crypto_mac psa_crypto_rsa psa_crypto_slot_management psa_util rsa rsa_alt_helpers \
 	sha1 sha256 sha512
@@ -26,8 +26,17 @@ SSH_SFTP = $(SSH_OUT)/sftp.obj
 SSH_OBJECTS = $(addsuffix .obj,$(addprefix $(SSH_OUT)/,$(SSH_SOURCES)))
 SSH_RUNTIME = $(addprefix $(SSH_OUT)/,libc.obj rt.obj mla.obj mbedtls.lib)
 
-.PHONY: ssh-probe
+.PHONY: ssh-probe test-vault-crypto
 ssh-probe: $(SSH_OUT)/ssh-probe.exe
+
+test-vault-crypto: $(OUT)/test-vault-crypto
+	$<
+
+VAULT_TEST_SOURCES = aes cipher cipher_wrap cmac constant_time md pkcs5 platform platform_util sha256
+
+$(OUT)/test-vault-crypto: tests/vault_crypto.c tests/vault_mbed_config.h ce/vault_crypto.c ce/vault_crypto.h $(MBED_TLS)/.prepared ce/ssh/probe.mk | $(OUT)
+	$(CC) -O2 -Ice -Itests -I$(MBED_TLS)/include -DMBEDTLS_CONFIG_FILE='"vault_mbed_config.h"' \
+		ce/vault_crypto.c tests/vault_crypto.c $(addprefix $(MBED_TLS)/library/,$(addsuffix .c,$(VAULT_TEST_SOURCES))) -o $@
 
 $(SSH_ARCHIVE):
 	mkdir -p $(@D)
@@ -85,6 +94,16 @@ $(SSH_OUT)/mb-sha512.obj: $(SSH_OUT)/mb-sha512.c
 
 $(SSH_OUT)/mb-%.obj: $(SSH_OUT)/mb-%.c
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W1 /O2 $(CE_DEFINES) /Fo"$(call win,$@)" "$(call win,$<)"
+	test -s $@
+
+$(OUT)/vault_crypto.c: ce/vault_crypto.c ce/vault_crypto.h $(MBED_TLS)/.prepared ce/ssh/mbed-config.h ce/ssh/probe.mk tools/c99to89.py $(wildcard $(CE_LIBC)/*.h) | $(OUT)
+	cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute -I$(CE_LIBC) \
+		-I$(MBED_TLS)/include -Ice/ssh -DMBEDTLS_CONFIG_FILE='"mbed-config.h"' \
+		-DPM_CE -DPM_CE_CPP -D_SH3_ $< > $@.i
+	python3 tools/c99to89.py $@.i $@
+
+$(OUT)/vault_crypto.obj: $(OUT)/vault_crypto.c
+	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 $(CE_DEFINES) /Fo"$(call win,$@)" "$(call win,$<)"
 	test -s $@
 
 $(SSH_OUT)/mbedtls.lib: $(MBED_OBJECTS)

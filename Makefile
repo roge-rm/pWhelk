@@ -8,6 +8,7 @@ CE_DEFINES = /DSHx /DSH3 /D_SH3_ /DUNDER_CE=200 /D_WIN32_WCE=200 /DUNICODE /D_UN
 OUT = build/ce
 .SECONDEXPANSION:
 CE_IMPORTS = ce/coredll.def ce/winsock.def ce/commctrl.def
+VAULT_OBJECTS = $(OUT)/vault.obj $(OUT)/vault_crypto.obj
 win = $(subst /,\,$(1))
 
 .DELETE_ON_ERROR:
@@ -53,7 +54,7 @@ $(OUT):
 
 $(OUT)/%.obj: ce/%.c Makefile | $(OUT)
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /D_CRTIMP= $(CE_DEFINES) \
-		/I"$(CE_INCLUDE)" /Fo"$(call win,$@)" "$(call win,$<)"
+		/I"$(CE_INCLUDE)" /I"$(call win,$(OUT))" /Fo"$(call win,$@)" "$(call win,$<)"
 
 $(OUT)/pwhelk.obj $(OUT)/transport.obj $(OUT)/telnet.obj: ce/telnet.h
 $(OUT)/pwhelk.obj $(OUT)/transport.obj: ce/transport.h ce/lookup.h ce/profiles.h ce/ssh/client.h ce/proxy.h ce/route.h
@@ -65,10 +66,18 @@ $(OUT)/pwhelk.obj $(OUT)/workspace.obj: ce/workspace.h ce/profiles.h
 $(OUT)/profiles.obj $(OUT)/profile_share.obj $(OUT)/proxy.obj: ce/profiles.h
 $(OUT)/proxy.obj: ce/proxy.h ce/route_kinds.h
 $(OUT)/workspace.obj $(OUT)/profile_share.obj: ce/profile_share.h
+$(OUT)/workspace.obj: $(OUT)/pwhelk-version.h
+
+$(OUT)/pwhelk-version.h: VERSION | $(OUT)
+	printf '#define PWHELK_VERSION L"%s"\n' "$$(cat $<)" > $@
+$(OUT)/pwhelk.obj $(OUT)/workspace.obj $(OUT)/route.obj $(OUT)/ssh-client.obj $(OUT)/vault-ui.obj: ce/vault.h
+$(OUT)/pwhelk.obj $(OUT)/workspace.obj $(OUT)/vault-ui.obj: ce/vault-ui.h
+$(OUT)/vault.obj: ce/vault.h ce/vault_crypto.h
+$(OUT)/vault-ui.obj: ce/ssh/dialog.h
 $(OUT)/workspace.obj $(OUT)/route.obj $(OUT)/proxy.obj $(OUT)/transport.obj: ce/route.h
 
-$(OUT)/pwhelk.res: ce/bitmaps.txt tools/ce-res.py | $(OUT)
-	python3 tools/ce-res.py $< $@
+$(OUT)/pwhelk.res: ce/bitmaps.txt tools/ce-res.py VERSION | $(OUT)
+	python3 tools/ce-res.py $< $@ "$$(cat VERSION)"
 
 $(OUT)/pwhelk_res.obj: $(OUT)/pwhelk.res
 	$(CE_WINE) "$(CE_BIN)\CVTRES.EXE" /nologo /machine:SH3 /windowsce /out:"$(call win,$@)" "$(call win,$<)"
@@ -76,7 +85,7 @@ $(OUT)/pwhelk_res.obj: $(OUT)/pwhelk.res
 $(OUT)/%.lib: ce/%.def Makefile | $(OUT)
 	$(CE_WINE) "$(CE_BIN)\LIB.EXE" /nologo /machine:SH3 /def:"$(call win,$<)" /out:"$(call win,$@)"
 
-$(OUT)/pWhelk.exe: $$(SSH_APP) $(OUT)/pwhelk.obj $(OUT)/session_tools.obj $(OUT)/workspace.obj $(OUT)/profiles.obj $(OUT)/profile_share.obj $(OUT)/route.obj $(OUT)/proxy.obj $(OUT)/telnet.obj $(OUT)/terminal.obj $(OUT)/transport.obj $(OUT)/lookup.obj $(OUT)/remote.obj $(OUT)/pwhelk_res.obj $(OUT)/coredll.lib $(OUT)/winsock.lib $(OUT)/commctrl.lib
+$(OUT)/pWhelk.exe: $(VAULT_OBJECTS) $$(SSH_APP) $(OUT)/pwhelk.obj $(OUT)/vault-ui.obj $(OUT)/session_tools.obj $(OUT)/workspace.obj $(OUT)/profiles.obj $(OUT)/profile_share.obj $(OUT)/route.obj $(OUT)/proxy.obj $(OUT)/telnet.obj $(OUT)/terminal.obj $(OUT)/transport.obj $(OUT)/lookup.obj $(OUT)/remote.obj $(OUT)/pwhelk_res.obj $(OUT)/coredll.lib $(OUT)/winsock.lib $(OUT)/commctrl.lib
 	$(CE_WINE) "$(CE_BIN)\LINK.EXE" /nologo /subsystem:windowsce,2.00 /machine:SH3 \
 		/entry:WinMain /nodefaultlib /stack:0x20000 /out:"$(call win,$@)" $(foreach file,$^,"$(call win,$(file))")
 include ce/ssh/probe.mk
@@ -89,6 +98,6 @@ $(OUT)/ce-network-test.obj: tests/ce-network.c ce/transport.h ce/lookup.h ce/tel
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /D_CRTIMP= $(CE_DEFINES) \
 		/I"$(CE_INCLUDE)" /Ice /Fo"$(call win,$@)" "$(call win,$<)"
 
-$(OUT)/ce-network-test.exe: $(SSH_APP) $(OUT)/ce-network-test.obj $(OUT)/route.obj $(OUT)/proxy.obj $(OUT)/transport.obj $(OUT)/lookup.obj $(OUT)/remote.obj $(OUT)/telnet.obj $(OUT)/coredll.lib $(OUT)/winsock.lib $(OUT)/commctrl.lib
+$(OUT)/ce-network-test.exe: $(VAULT_OBJECTS) $(SSH_APP) $(OUT)/ce-network-test.obj $(OUT)/route.obj $(OUT)/proxy.obj $(OUT)/transport.obj $(OUT)/lookup.obj $(OUT)/remote.obj $(OUT)/telnet.obj $(OUT)/coredll.lib $(OUT)/winsock.lib $(OUT)/commctrl.lib
 	$(CE_WINE) "$(CE_BIN)\LINK.EXE" /nologo /subsystem:windowsce,2.00 /machine:SH3 \
 		/entry:WinMain /nodefaultlib /stack:0x20000 /out:"$(call win,$@)" $(foreach file,$^,"$(call win,$(file))")

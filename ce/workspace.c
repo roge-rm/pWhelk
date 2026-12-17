@@ -4,15 +4,18 @@
 #include "profile_share.h"
 #include "route.h"
 #include "ssh/dialog.h"
+#include "vault.h"
+#include "vault-ui.h"
+#include "pwhelk-version.h"
 
 enum {
 	ID_NEW = 200, ID_EDIT, ID_CONNECT_PROFILE, ID_DELETE, ID_QUICK,
 	ID_ALL, ID_RECENT, ID_EXIT, ID_ABOUT, ID_GROUP, ID_LIST,
 	ID_NAME, ID_TYPE, ID_HOST, ID_PORT, ID_FOLDER, ID_USER,
-	ID_LINE_ENDING, ID_DIAL, ID_OPTIONS, ID_MOVE_UP, ID_MOVE_DOWN, ID_IMPORT, ID_EXPORT, ID_ROUTE
+	ID_LINE_ENDING, ID_DIAL, ID_OPTIONS, ID_MOVE_UP, ID_MOVE_DOWN, ID_IMPORT, ID_EXPORT, ID_ROUTE,
+	ID_PASSPHRASE
 };
 
-static const WCHAR profile_directory[] = L"\\pWhelk";
 static const WCHAR *const slot_names[] = {L"\\pWhelk\\profiles.a", L"\\pWhelk\\profiles.b"};
 static const WCHAR *const protocols[] = {L"Telnet", L"Raw TCP", L"SSH", L"Serial"};
 static const WCHAR *const endings[] = {L"CRLF", L"CR", L"LF"};
@@ -46,49 +49,37 @@ static BOOL equal_text(const WCHAR *first, const WCHAR *second)
 	return *first == *second;
 }
 
-static void load_profiles(void)
+static BOOL load_profiles(void)
 {
-	HANDLE file;
 	DWORD bytes;
 	int i;
+	BOOL unreadable = FALSE;
 
 	profiles_defaults(&profiles);
 	for (i = 0; i < 2; ++i) {
-		file = CreateFileW(slot_names[i], GENERIC_READ, FILE_SHARE_READ,
-		                   NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-		if (file == INVALID_HANDLE_VALUE)
-			continue;
-		if (GetFileSize(file, NULL) != sizeof slots[i] ||
-		    !ReadFile(file, &slots[i], sizeof slots[i], &bytes, NULL) || bytes != sizeof slots[i])
+		if (!vault_read(slot_names[i], &slots[i], sizeof slots[i], &bytes)) {
+			DWORD error = GetLastError();
+			unreadable |= error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
 			slots[i].version = 0;
-		CloseHandle(file);
+		} else if (bytes != sizeof slots[i] || !profiles_valid(&slots[i])) {
+			unreadable = TRUE;
+			slots[i].version = 0;
+		}
 	}
 	active_slot = profiles_choose(&slots[0], &slots[1]);
 	if (active_slot >= 0)
 		copy_bytes(&profiles, &slots[active_slot], sizeof profiles);
+	return active_slot >= 0 || !unreadable || !vault_exists();
 }
 
 static BOOL save_profiles(HWND window)
 {
-	HANDLE file;
-	DWORD bytes;
 	int slot = active_slot == 0 ? 1 : 0;
-	BOOL saved = FALSE;
 
 	++profiles.generation;
 	profiles_seal(&profiles);
-	CreateDirectoryW(profile_directory, NULL);
 	/* The previous generation stays in the other slot until this write is complete. */
-	file = CreateFileW(slot_names[slot], GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-	                   FILE_ATTRIBUTE_NORMAL, NULL);
-	if (file != INVALID_HANDLE_VALUE) {
-		saved = WriteFile(file, &profiles, sizeof profiles, &bytes, NULL) &&
-		        bytes == sizeof profiles && FlushFileBuffers(file);
-		CloseHandle(file);
-		if (!saved)
-			DeleteFileW(slot_names[slot]);
-	}
-	if (saved) {
+	if (vault_write(slot_names[slot], &profiles, sizeof profiles, CREATE_ALWAYS)) {
 		active_slot = slot;
 		return TRUE;
 	}
@@ -500,8 +491,11 @@ BOOL workspace_command(HWND window, WPARAM command)
 	case ID_EXIT:
 		SendMessageW(window, WM_CLOSE, 0, 0);
 		return TRUE;
+	case ID_PASSPHRASE:
+		vault_options(window);
+		return TRUE;
 	case ID_ABOUT:
-		MessageBoxW(window, L"pWhelk for Windows CE\r\nHP 360LX", L"About pWhelk", MB_OK);
+		MessageBoxW(window, L"pWhelk " PWHELK_VERSION L"\r\nWindows CE 2.0, HP 360LX", L"About pWhelk", MB_OK);
 		return TRUE;
 	case ID_GROUP:
 		if (HIWORD(command) == LBN_SELCHANGE) {
@@ -644,6 +638,7 @@ static HMENU make_menu(void)
 	AppendMenuW(file, MF_STRING, ID_IMPORT, L"&Import Connection...");
 	AppendMenuW(file, MF_STRING, ID_EXPORT, L"&Export Connection...");
 	AppendMenuW(file, MF_SEPARATOR, 0, NULL);
+	AppendMenuW(file, MF_STRING, ID_PASSPHRASE, L"&Passphrase...");
 	AppendMenuW(file, MF_STRING, ID_EXIT, L"E&xit");
 	AppendMenuW(connection, MF_STRING, ID_CONNECT_PROFILE, L"&Connect");
 	AppendMenuW(connection, MF_STRING, ID_EDIT, L"&Properties...");
@@ -675,7 +670,10 @@ BOOL workspace_create(HWND window, HINSTANCE instance, BOOL (*open_profile)(cons
 
 	app = instance;
 	connect_profile = open_profile;
-	load_profiles();
+	if (!load_profiles()) {
+		MessageBoxW(window, L"The saved connections could not be read.", L"pWhelk", MB_OK | MB_ICONEXCLAMATION);
+		return FALSE;
+	}
 	InitCommonControls();
 	bar = CommandBar_Create(app, window, 190);
 	status = CreateStatusWindowW(WS_CHILD | WS_VISIBLE, L"", window, 191);

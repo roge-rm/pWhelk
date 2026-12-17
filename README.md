@@ -8,9 +8,11 @@ Save a connection and press Enter to open a shell or a serial console. The windo
 
 ## Install
 
-Copy `pWhelk-ce-sh3.cab` to the palmtop or its storage card and open it from Explorer. Accept the default installation folder, then launch pWhelk from Start > Programs. For an upgrade, close pWhelk before opening the new CAB.
+Get the SH3 CAB or portable ZIP from [Releases](https://github.com/roge-rm/pWhelk/releases).
 
-To run from a card, extract `pWhelk-ce-sh3.zip` on your computer and copy `pWhelk.exe` to the card. Open it from Explorer. The ZIP also has the SSH seed tool for your computer.
+Copy the CAB to the palmtop or its storage card and open it from Explorer. Accept the default installation folder, then launch pWhelk from Start > Programs. For an upgrade, close pWhelk before opening the new CAB.
+
+To run from a card, extract the ZIP on your computer and copy `pWhelk.exe` to the card. Open it from Explorer. The ZIP also has the SSH seed tool for your computer.
 
 To remove the CAB installation, choose pWhelk in Control Panel > Remove Programs. Keep or remove `\pWhelk` separately. It contains your connection settings, saved SSH host keys and identity paths.
 
@@ -45,7 +47,7 @@ The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client
 ## Connection tools
 
 - **Edit > Find** searches the active terminal and retained scrollback one row at a time. **Find Previous** continues towards older matches. **Session > Start Log** writes incoming terminal bytes to a new file, including escape sequences. **Stop Log** closes it.
-- Use **Edit > Save Snippet** to save a command by name. Write a placeholder as `{{name}}`. **Type Snippet** asks for a value once per placeholder and sends the result as text. Press Enter when it is ready to run. To remove a snippet, delete its file from `\pWhelk` in Explorer.
+- Use **Edit > Save Snippet** to save a command by name. Write a placeholder as `{{name}}`. **Type Snippet** asks for a value once per placeholder and sends the result as text. Press Enter when it is ready to run. Use **Delete Snippet** to remove a saved snippet by name.
 - Use the **Forwarding** menu in an SSH session to start one local or remote port forward or a SOCKS5 listener. Listeners request a loopback bind and handle one stream at a time. A remote forward takes a numeric IPv4 target on the palmtop's network. SOCKS5 supports unauthenticated IPv4 and hostname requests. The SSH server's forwarding policy still applies.
 - Select a saved SSH connection and use **Connection > SSH Route** to set a single SSH jump host, SOCKS5 proxy or HTTP CONNECT proxy. Proxy settings use no authentication. pWhelk checks both SSH host keys when using a jump host. If you change the saved connection's name, host, username or port, set its route again.
 - **Session > SSH Files** opens the SFTP window after login. Enter a folder path and choose **Open**. Double-tap a folder to open it. Select a file, choose **Download** and enter a new local file path. **Upload** asks for both paths. Transfers refuse to overwrite an existing file. Closing the window cancels a transfer. After a dropped connection, check the server for an incomplete upload before retrying.
@@ -53,6 +55,16 @@ The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client
 - Choose **Serial**, enter the adapter's CE device name such as `COM1:` and set the baud rate. Serial uses 8N1 without hardware or software flow control. The adapter needs a CE 2.0 SH3 driver that exposes a COM port.
 
 ![The SFTP file list in Frond](screenshots/sftp.png)
+
+## Passphrase
+
+Choose File > Passphrase... to protect your saved connections, SSH routes, host keys, identity paths and snippets. Setting or changing a passphrase needs a fresh SSH seed for this launch. You can unlock pWhelk without a seed.
+
+Use a long passphrase you can keep somewhere safe. pWhelk asks for it each time you open the app. Close pWhelk to lock it again. Use File > Passphrase... to change it.
+
+Back up the whole `\pWhelk` folder with pWhelk closed. Keep seed files out of the backup. You'll need the passphrase that was in use when the backup was made. Setting a passphrase deletes the old copies after encrypting them. It can't erase remnants in free space or copies in older backups.
+
+Connection exports, session logs and files you download through SFTP are ordinary files. Keep SSH private key files encrypted with their own passphrases.
 
 ## Build
 
@@ -71,7 +83,7 @@ Run `heavy build make packages` for the CAB and portable ZIP in `build/ce`. The 
 
 The linker enters at `WinMain` in `ce/pwhelk.c`. The build downloads the pinned libssh2 and Mbed TLS source archives and verifies their SHA-256 hashes. It builds the CE runtime and both libraries from source. The import libraries use the HP 360LX ROM ordinals in `ce/coredll.def`, `ce/winsock.def` and `ce/commctrl.def`.
 
-Run the PE header and import checks with `heavy build make check-ce`. The focused host targets are `test-telnet`, `test-profiles`, `test-terminal` and `test-advanced-tools`.
+Run the PE header and import checks with `heavy build make check-ce`. The focused host targets are `test-telnet`, `test-profiles`, `test-terminal`, `test-advanced-tools` and `test-vault-crypto`.
 
 For the Frond tests, save a 360LX session after the Windows CE setup wizard. Pass the `.frond` file with `--session` or set `PWHELK_FROND_SESSION`. If Frond isn't on your path, pass the executable with `--frond` or set `PWHELK_FROND`. The scripts use Pillow and mtools. The SSH fixtures also use OpenSSH server and `ssh-keygen`.
 

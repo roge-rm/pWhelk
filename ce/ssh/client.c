@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <winsock.h>
+#include "vault.h"
 #include "profiles.h"
 #include "client.h"
 #include "dialog.h"
@@ -141,20 +142,14 @@ static int read_file(LPCWSTR path, void *output, DWORD capacity, DWORD *count)
 	return read ? 1 : -1;
 }
 
-static BOOL write_file(LPCWSTR path, const void *input, DWORD size, DWORD mode)
+static int read_record(LPCWSTR path, void *output, DWORD capacity, DWORD *count)
 {
-	HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, mode, 0, NULL);
-	DWORD count;
-	BOOL written;
+	DWORD error;
 
-	if (file == INVALID_HANDLE_VALUE)
-		return FALSE;
-	written = WriteFile(file, input, size, &count, NULL) && count == size && FlushFileBuffers(file);
-	if (!CloseHandle(file))
-		written = FALSE;
-	if (!written)
-		DeleteFileW(path);
-	return written;
+	if (vault_read(path, output, capacity, count))
+		return 1;
+	error = GetLastError();
+	return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? 0 : -1;
 }
 
 static BOOL record_path(WCHAR *path, LPCWSTR prefix, const char *name, int count)
@@ -198,7 +193,7 @@ static BOOL check_host_key(SshClient *client, LPCWSTR *status)
 	const unsigned char *hash = (const unsigned char *)libssh2_hostkey_hash(client->session, HASH_SHA256);
 	unsigned char saved[33];
 	char name[3 * PROFILE_HOST + 2];
-	WCHAR path[96], new_fp[44], old_fp[44], message[450];
+	WCHAR path[96], stored[MAX_PATH], new_fp[44], old_fp[44], message[700];
 	int length, mode, answer;
 	DWORD count;
 	unsigned int i;
@@ -217,7 +212,7 @@ static BOOL check_host_key(SshClient *client, LPCWSTR *status)
 		*status = L"Could not locate host key record";
 		return FALSE;
 	}
-	mode = read_file(path, saved, sizeof saved, &count);
+	mode = read_record(path, saved, sizeof saved, &count);
 	if (mode < 0 || (mode > 0 && count != sizeof saved - 1)) {
 		*status = L"SSH host key record cannot be read";
 		return FALSE;
@@ -231,7 +226,8 @@ static BOOL check_host_key(SshClient *client, LPCWSTR *status)
 		wsprintfW(message, L"The saved host key for %s:%u changed.\r\n\r\n"
 			L"Saved SHA256:%s\r\nNew SHA256:%s\r\n\r\n"
 			L"Check the new key separately before removing\r\n%s",
-			client->host, client->port, old_fp, new_fp, path);
+			client->host, client->port, old_fp, new_fp,
+			vault_storage_path(path, stored, MAX_PATH) ? stored : path);
 		MessageBoxW(client->window, message, L"SSH Host Key Changed", MB_OK | MB_ICONEXCLAMATION);
 		*status = L"SSH host key changed";
 		return FALSE;
@@ -243,7 +239,7 @@ static BOOL check_host_key(SshClient *client, LPCWSTR *status)
 		*status = L"SSH host key was declined";
 		return FALSE;
 	}
-	if (!write_file(path, hash, 32, CREATE_NEW)) {
+	if (!vault_write(path, hash, 32, CREATE_NEW)) {
 		*status = L"Could not save the SSH host key";
 		return FALSE;
 	}
@@ -378,7 +374,7 @@ static BOOL load_identity(SshClient *client, LPCWSTR *status)
 
 	client->key_path[0] = 0;
 	if (identity_path(client, path) &&
-	    (read_file(path, client->key_path, KEY_PATH * sizeof(WCHAR), &count) != 1 ||
+	    (read_record(path, client->key_path, KEY_PATH * sizeof(WCHAR), &count) != 1 ||
 	     count < 2 || (count & 1) || client->key_path[count / 2 - 1] != 0))
 		client->key_path[0] = 0;
 
@@ -419,7 +415,7 @@ static BOOL select_method(SshClient *client, const char *list, LPCWSTR *status)
 	DWORD read;
 
 	if (identity_path(client, path))
-		has_saved = read_file(path, client->key_path, KEY_PATH * sizeof(WCHAR), &read) == 1 && read;
+		has_saved = read_record(path, client->key_path, KEY_PATH * sizeof(WCHAR), &read) == 1 && read;
 	if (has_saved && offered(list, "publickey"))
 		choices[count++] = AUTH_KEY;
 	if (offered(list, "password"))
@@ -680,7 +676,7 @@ static int authenticate(SshClient *client)
 	if (!result && client->auth == AUTH_KEY && identity_path(client, path)) {
 		for (end = client->key_path; *end; ++end)
 			;
-		write_file(path, client->key_path, (end - client->key_path + 1) * sizeof(WCHAR), CREATE_ALWAYS);
+		vault_write(path, client->key_path, (end - client->key_path + 1) * sizeof(WCHAR), CREATE_ALWAYS);
 	}
 	return result;
 }

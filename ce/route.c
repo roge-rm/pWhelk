@@ -1,6 +1,7 @@
 #include <windows.h>
 #include "route.h"
 #include "ssh/dialog.h"
+#include "vault.h"
 
 extern int mbedtls_sha256(const unsigned char *, unsigned int, unsigned char *, int);
 extern void *memset(void *, int, unsigned int);
@@ -71,7 +72,6 @@ static int read_slots(const Profile *profile, RouteRecord *record)
 {
 	RouteRecord data;
 	WCHAR path[88];
-	HANDLE file;
 	DWORD bytes;
 	int slot, chosen = -1;
 	BOOL found = FALSE;
@@ -80,23 +80,20 @@ static int read_slots(const Profile *profile, RouteRecord *record)
 	for (slot = 0; slot < 2; ++slot) {
 		if (!make_name(profile, path, slot))
 			return -2;
-		file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-		if (file == INVALID_HANDLE_VALUE) {
+		if (!vault_read(path, &data, sizeof data, &bytes)) {
 			DWORD error = GetLastError();
 			if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
 				found = TRUE;
 			continue;
 		}
 		found = TRUE;
-		if (GetFileSize(file, NULL) == sizeof data && ReadFile(file, &data, sizeof data, &bytes, NULL) &&
-		    bytes == sizeof data && valid(&data)) {
+		if (bytes == sizeof data && valid(&data)) {
 			delta = (unsigned short)(data.generation - (chosen < 0 ? 0 : record->generation));
 			if (chosen < 0 || (delta && delta < 32768)) {
 				*record = data;
 				chosen = slot;
 			}
 		}
-		CloseHandle(file);
 	}
 	return chosen < 0 && found ? -2 : chosen;
 }
@@ -121,26 +118,14 @@ BOOL route_save(const Profile *profile, const Route *route)
 {
 	RouteRecord record;
 	WCHAR path[88];
-	HANDLE file;
-	DWORD written;
 	int active = read_slots(profile, &record);
-	BOOL okay;
 
 	record.route = *route;
 	record.generation = active < 0 ? 1 : record.generation + 1;
 	record.checksum = checksum(&record);
 	if (!make_name(profile, path, active == 0))
 		return FALSE;
-	CreateDirectoryW(L"\\pWhelk", NULL);
-	file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (file == INVALID_HANDLE_VALUE)
-		return FALSE;
-	okay = WriteFile(file, &record, sizeof record, &written, NULL) &&
-		written == sizeof record && FlushFileBuffers(file);
-	CloseHandle(file);
-	if (!okay)
-		DeleteFileW(path);
-	return okay;
+	return vault_write(path, &record, sizeof record, CREATE_ALWAYS);
 }
 
 void route_edit(HWND window, const Profile *profile)

@@ -4,6 +4,8 @@
 #include "transport.h"
 #include "workspace.h"
 #include "session_tools.h"
+#include "vault.h"
+#include "vault-ui.h"
 #include "ssh/dialog.h"
 #include "ssh/files.h"
 
@@ -31,6 +33,7 @@
 #define ID_STOP_FORWARD 439
 #define ID_FORWARD_STATUS 440
 #define ID_SSH_FILES 441
+#define ID_SNIPPET_DELETE 442
 
 typedef struct Session {
 	Terminal terminal;
@@ -233,7 +236,7 @@ static void poll_sessions(void)
 			changed = TRUE;
 	}
 	polling_sessions = FALSE;
-	if (close_pending) {
+	if (close_pending && !vault_options_active()) {
 		close_pending = FALSE;
 		if (!PostMessageW(main_window, WM_CLOSE, 0, 0))
 			SendMessageW(main_window, WM_CLOSE, 0, 0);
@@ -472,11 +475,15 @@ static void find_text(BOOL repeat)
 
 static void start_log(void)
 {
-	WCHAR path[MAX_PATH] = L"\\pWhelk\\session.log";
+	WCHAR path[MAX_PATH] = L"\\My Documents\\session.log";
 	HANDLE file;
 
-	if (!active || active->log ||
-	    !ssh_prompt(main_window, L"Start Log", L"New file path", FALSE, path, MAX_PATH) || !path[0])
+	if (!active || active->log)
+		return;
+	if (vault_exists() && MessageBoxW(main_window, L"Session logs are written as plain text. Save a log?",
+	                                  L"Start Log", MB_YESNO | MB_DEFBUTTON2) != IDYES)
+		return;
+	if (!ssh_prompt(main_window, L"Start Log", L"New file path", FALSE, path, MAX_PATH) || !path[0])
 		return;
 	CreateDirectoryW(L"\\pWhelk", NULL);
 	file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -508,26 +515,27 @@ static BOOL snippet_path(WCHAR *path)
 static void snippet_save(void)
 {
 	WCHAR path[SNIPPET_NAME + 25], command[SNIPPET_LIMIT] = L"";
-	DWORD size, written;
-	HANDLE file;
+	DWORD size;
 
 	if (!snippet_path(path) ||
 	    !ssh_prompt(main_window, L"Save Snippet", L"Command", FALSE, command, SNIPPET_LIMIT) || !command[0])
 		return;
-	CreateDirectoryW(L"\\pWhelk", NULL);
-	file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (file != INVALID_HANDLE_VALUE) {
-		for (size = 0; command[size]; ++size)
-			;
-		size *= sizeof *command;
-		if (WriteFile(file, command, size, &written, NULL) && written == size && FlushFileBuffers(file)) {
-			CloseHandle(file);
-			return;
-		}
-		CloseHandle(file);
-		DeleteFileW(path);
-	}
-	MessageBoxW(main_window, L"Could not create a new snippet.", L"Save Snippet", MB_OK);
+	for (size = 0; command[size]; ++size)
+		;
+	if (!vault_write(path, command, size * sizeof *command, CREATE_NEW))
+		MessageBoxW(main_window, L"Could not create a new snippet.", L"Save Snippet", MB_OK);
+}
+
+static void snippet_delete(void)
+{
+	WCHAR path[SNIPPET_NAME + 25];
+
+	if (!snippet_path(path) ||
+	    MessageBoxW(main_window, L"Delete this snippet?", L"Delete Snippet",
+	                MB_YESNO | MB_DEFBUTTON2) != IDYES)
+		return;
+	if (!vault_delete(path))
+		MessageBoxW(main_window, L"Could not delete the snippet.", L"Delete Snippet", MB_OK);
 }
 
 static int snippet_value(void *context, const unsigned short *name, unsigned short *value, int capacity)
@@ -540,35 +548,27 @@ static void snippet_send(void)
 	WCHAR path[SNIPPET_NAME + 25], pattern[SNIPPET_LIMIT], output[SNIPPET_LIMIT];
 	unsigned char bytes[3 * SNIPPET_LIMIT];
 	int length, count = 0, i;
-	DWORD size, read;
-	HANDLE file;
+	DWORD size;
 
 	if (!active || active->transport.state != TRANSPORT_CONNECTED || !snippet_path(path))
 		return;
-	file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (file != INVALID_HANDLE_VALUE) {
-		size = GetFileSize(file, NULL);
-		if (size && !(size & 1) && size < sizeof pattern &&
-		    ReadFile(file, pattern, size, &read, NULL) && read == size) {
-			CloseHandle(file);
-			pattern[size >> 1] = 0;
-			length = snippet_expand(pattern, output, SNIPPET_LIMIT, snippet_value, main_window);
-			if (!length)
-				return;
-			if (length > 0) {
-				for (i = 0; i < length && (output[i] >= 32 || output[i] == '\t'); ++i)
-					count += term_utf8(output[i], bytes + count);
-				if (i == length) {
-					input_bytes(bytes, count);
-					return;
-				}
-			}
-			MessageBoxW(main_window, L"The snippet is too long or has an invalid placeholder or line break.", L"Send Snippet", MB_OK);
+	if (vault_read(path, pattern, sizeof pattern - sizeof *pattern, &size) && size && !(size & 1)) {
+		pattern[size >> 1] = 0;
+		length = snippet_expand(pattern, output, SNIPPET_LIMIT, snippet_value, main_window);
+		if (!length)
 			return;
+		if (length > 0) {
+			for (i = 0; i < length && (output[i] >= 32 || output[i] == '\t'); ++i)
+				count += term_utf8(output[i], bytes + count);
+			if (i == length) {
+				input_bytes(bytes, count);
+				return;
+			}
 		}
-		CloseHandle(file);
+		MessageBoxW(main_window, L"The snippet is too long or has an invalid placeholder or line break.", L"Snippet", MB_OK);
+		return;
 	}
-	MessageBoxW(main_window, L"Could not read the snippet.", L"Send Snippet", MB_OK);
+	MessageBoxW(main_window, L"Could not read the snippet.", L"Snippet", MB_OK);
 }
 
 static unsigned short prompt_port(LPCWSTR title, LPCWSTR label)
@@ -774,6 +774,7 @@ static BOOL create_session_controls(HWND window, HINSTANCE instance)
 	AppendMenuW(edit, MF_STRING, ID_FIND_PREVIOUS, L"Find Pre&vious");
 	AppendMenuW(edit, MF_STRING, ID_SNIPPET_SAVE, L"Save &Snippet...");
 	AppendMenuW(edit, MF_STRING, ID_SNIPPET_SEND, L"Type &Snippet...");
+	AppendMenuW(edit, MF_STRING, ID_SNIPPET_DELETE, L"&Delete Snippet...");
 	AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
 	AppendMenuW(edit, MF_STRING, ID_SCROLL_BACK, L"Page &Up\tShift+PgUp");
 	AppendMenuW(edit, MF_STRING, ID_SCROLL_FORWARD, L"Page &Down\tShift+PgDn");
@@ -876,6 +877,7 @@ static BOOL session_command(int id)
 	case ID_FIND_PREVIOUS: find_text(TRUE); break;
 	case ID_SNIPPET_SAVE: snippet_save(); break;
 	case ID_SNIPPET_SEND: snippet_send(); break;
+	case ID_SNIPPET_DELETE: snippet_delete(); break;
 	case ID_COPY: copy_selection(); break;
 	case ID_PASTE: paste_selection(); break;
 	case ID_SCROLL_BACK: scroll_by(rows - 1); break;
@@ -888,39 +890,30 @@ static BOOL session_command(int id)
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
 	int index;
-	HINSTANCE instance;
-	RECT area;
 
 	switch (message) {
 	case WM_CREATE:
 		main_window = window;
-		instance = ((CREATESTRUCTW *)lparam)->hInstance;
-		app_instance = instance;
-		if (!workspace_create(window, instance, open_profile) || !create_session_controls(window, instance) ||
-		    !SetTimer(window, POLL_TIMER, 40, NULL))
-			return -1;
-		GetClientRect(window, &area);
-		layout_controls(area.right, area.bottom);
-		show_session(NULL);
+		app_instance = ((CREATESTRUCTW *)lparam)->hInstance;
 		return 0;
 	case WM_SIZE:
 		if (terminal_font && LOWORD(lparam) >= 200 && HIWORD(lparam) >= 70)
 			layout_controls(LOWORD(lparam), HIWORD(lparam));
 		return 0;
 	case WM_NOTIFY:
-		if (polling_sessions)
+		if (polling_sessions || vault_options_active())
 			return 0;
 		if (workspace_notify(window, lparam))
 			return 0;
 		break;
 	case WM_COMMAND:
-		if (polling_sessions)
+		if (polling_sessions || vault_options_active())
 			return 0;
 		if (session_command(LOWORD(wparam)) || workspace_command(window, wparam))
 			return 0;
 		break;
 	case WM_CLOSE:
-		if (polling_sessions) {
+		if (polling_sessions || vault_options_active()) {
 			close_pending = TRUE;
 			return 0;
 		}
@@ -938,6 +931,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 			}
 		if (terminal_font)
 			DeleteObject(terminal_font);
+		vault_clear();
 		ssh_shutdown();
 		PostQuitMessage(0);
 		return 0;
@@ -963,13 +957,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		return 0;
 	}
 	ssh_set_instance(instance);
+	if (!vault_acquire()) {
+		MessageBoxW(NULL, L"Could not open the pWhelk data folder.", L"pWhelk", MB_OK | MB_ICONEXCLAMATION);
+		return 1;
+	}
 	window_class.lpfnWndProc = window_proc;
 	window_class.hInstance = instance;
 	window_class.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
 	window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
 	window_class.lpszClassName = L"pWhelk";
-	if (!RegisterClassW(&window_class))
+	if (!RegisterClassW(&window_class)) {
+		vault_release();
 		return 1;
+	}
 	if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) {
 		area.left = area.top = 0;
 		area.right = GetSystemMetrics(SM_CXSCREEN);
@@ -979,13 +979,33 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		WS_CLIPCHILDREN,
 		area.left, area.top, area.right - area.left, area.bottom - area.top,
 		NULL, NULL, instance, NULL);
-	if (!window)
+	if (!window) {
+		vault_release();
 		return 1;
+	}
 	small_icon = LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
 	if (small_icon)
 		SendMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
+	if (vault_exists()) {
+		ShowWindow(window, SW_SHOW);
+		SetForegroundWindow(window);
+		if (!vault_startup(window) || close_pending) {
+			SendMessageW(window, WM_CLOSE, 0, 0);
+			vault_release();
+			return 0;
+		}
+	}
+	if (!workspace_create(window, instance, open_profile) || !create_session_controls(window, instance) ||
+	    !SetTimer(window, POLL_TIMER, 40, NULL)) {
+		SendMessageW(window, WM_CLOSE, 0, 0);
+		vault_release();
+		return 1;
+	}
+	GetClientRect(window, &area);
+	layout_controls(area.right, area.bottom);
+	show_session(NULL);
 	ShowWindow(window, SW_SHOW);
-	workspace_show(TRUE);
+	SetForegroundWindow(window);
 	while ((result = GetMessageW(&message, NULL, 0, 0)) > 0) {
 		if (active && message.hwnd == terminal_window) {
 			if (message.message == WM_KEYDOWN && terminal_key(message.wParam))
@@ -1003,5 +1023,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 			DispatchMessageW(&message);
 		}
 	}
+	vault_release();
 	return result < 0 ? 1 : (int)message.wParam;
 }

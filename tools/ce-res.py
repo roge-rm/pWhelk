@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Makes a Win32 .res file of 4-bit bitmaps and icons from ce/bitmaps.txt, for
+"""Makes a Win32 .res file with bitmaps, icons and version information, for
 the CE build's linker (CVTRES turns it into an object). The toolchain has no RC.
 
-Usage: ce-res.py ce/bitmaps.txt build/ce/pwhelk.res
+Usage: ce-res.py ce/bitmaps.txt build/ce/pwhelk.res 0.9.0
 """
 import struct
 import sys
@@ -96,8 +96,38 @@ def entry(rtype, ident, data):
     return head + data + pad
 
 
+def version_info(version):
+    parts = [int(part) for part in version.split('.')]
+    if len(parts) != 3 or any(part < 0 or part > 65535 for part in parts):
+        raise ValueError('expected a three-part version number')
+    major, minor, patch = parts
+    ms, ls = major << 16 | minor, patch << 16
+
+    def wide(value):
+        return (value + '\0').encode('utf-16le')
+
+    def pad(data):
+        return data + bytes(-len(data) % 4)
+
+    def block(key, value=b'', children=(), text=False):
+        body = pad(bytes(6) + wide(key))[6:] + value
+        for child in children:
+            body = pad(bytes(6) + body)[6:] + child
+        return struct.pack('<3H', 6 + len(body), len(value) // (2 if text else 1), text) + body
+
+    fixed = struct.pack('<13I', 0xfeef04bd, 0x10000, ms, ls, ms, ls, 0x3f, 0, 4, 1, 0, 0, 0)
+    strings = [block(key, wide(value), text=True) for key, value in (
+        ('FileDescription', 'pWhelk'), ('FileVersion', version),
+        ('ProductName', 'pWhelk'), ('ProductVersion', version))]
+    table = block('040904b0', children=strings, text=True)
+    translation = block('Translation', struct.pack('<2H', 0x409, 1200))
+    return block('VS_VERSION_INFO', fixed, (
+        block('StringFileInfo', children=(table,), text=True),
+        block('VarFileInfo', children=(translation,), text=True)))
+
+
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         sys.exit(__doc__.strip())
     out = struct.pack('<II', 0, 32) + struct.pack('<HHHH', 0xffff, 0, 0xffff, 0) + bytes(16)
     part = 1
@@ -112,6 +142,7 @@ def main():
             group += struct.pack('<BBBBHHIH', len(rows), len(rows), 16, 0, 1, 4, len(data), part)
             part += 1
         out += entry(14, ident, group)                 # RT_GROUP_ICON
+    out += entry(16, 1, version_info(sys.argv[3]))       # RT_VERSION
     open(sys.argv[2], 'wb').write(out)
 
 

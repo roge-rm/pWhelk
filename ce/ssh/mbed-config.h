@@ -58,6 +58,7 @@ unsigned long pm_sh_mla(unsigned long *d, const unsigned long *s, unsigned long 
 #define MBEDTLS_CIPHER_C
 #define MBEDTLS_CIPHER_MODE_CTR
 #define MBEDTLS_AES_C
+#define MBEDTLS_CMAC_C
 #define MBEDTLS_AES_ROM_TABLES
 #define MBEDTLS_AES_FEWER_TABLES
 #define MBEDTLS_BLOCK_CIPHER_NO_DECRYPT
@@ -77,6 +78,7 @@ unsigned long pm_sh_mla(unsigned long *d, const unsigned long *s, unsigned long 
 #define MBEDTLS_OID_C
 #define MBEDTLS_PK_C
 #define MBEDTLS_PK_PARSE_C
+#define MBEDTLS_PKCS5_C
 
 #include <stddef.h>
 void *pm_mbedtls_no_calloc(size_t n, size_t size);
