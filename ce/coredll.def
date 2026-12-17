@@ -52,6 +52,7 @@ EXPORTS
     KillTimer @483 NONAME
     LeaveCriticalSection @486 NONAME
     LoadIconW @492 NONAME
+    LoadImageW @493 NONAME
     LocalAlloc @498 NONAME
     LocalFree @501 NONAME
     LocalSize @504 NONAME

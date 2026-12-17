@@ -9,6 +9,7 @@
 
 #define SESSION_LIMIT 4
 #define POLL_TIMER 1
+#define IDI_APP 100
 #define ID_CONNECTIONS 410
 #define ID_DISCONNECT 411
 #define ID_CLOSE_SESSION 412
@@ -776,7 +777,8 @@ static BOOL create_session_controls(HWND window, HINSTANCE instance)
 	AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
 	AppendMenuW(edit, MF_STRING, ID_SCROLL_BACK, L"Page &Up\tShift+PgUp");
 	AppendMenuW(edit, MF_STRING, ID_SCROLL_FORWARD, L"Page &Down\tShift+PgDn");
-	if (!CommandBar_InsertMenubarEx(command_bar, NULL, (LPTSTR)menu, 0))
+	if (!CommandBar_InsertMenubarEx(command_bar, NULL, (LPTSTR)menu, 0) ||
+	    !CommandBar_AddAdornments(command_bar, 0, 0))
 		return FALSE;
 	font.lfHeight = -10;
 	font.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
@@ -947,6 +949,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 {
 	static WNDCLASSW window_class;
 	HWND window;
+	HANDLE small_icon;
 	RECT area;
 	MSG message;
 	int result;
@@ -963,7 +966,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	window_class.lpfnWndProc = window_proc;
 	window_class.hInstance = instance;
 	window_class.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-	window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(100));
+	window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
 	window_class.lpszClassName = L"pWhelk";
 	if (!RegisterClassW(&window_class))
 		return 1;
@@ -973,11 +976,14 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		area.bottom = GetSystemMetrics(SM_CYSCREEN) - 26;
 	}
 	window = CreateWindowExW(0, L"pWhelk", L"pWhelk",
-		WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
+		WS_CLIPCHILDREN,
 		area.left, area.top, area.right - area.left, area.bottom - area.top,
 		NULL, NULL, instance, NULL);
 	if (!window)
 		return 1;
+	small_icon = LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
+	if (small_icon)
+		SendMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
 	ShowWindow(window, SW_SHOW);
 	workspace_show(TRUE);
 	while ((result = GetMessageW(&message, NULL, 0, 0)) > 0) {

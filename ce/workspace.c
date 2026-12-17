@@ -686,7 +686,8 @@ BOOL workspace_create(HWND window, HINSTANCE instance, BOOL (*open_profile)(cons
 	if (!bar || !status || !group || !list)
 		return FALSE;
 	list_proc = (WNDPROC)SetWindowLongW(list, GWL_WNDPROC, (LONG)connection_list);
-	CommandBar_InsertMenubarEx(bar, NULL, (LPTSTR)make_menu(), 0);
+	if (!CommandBar_InsertMenubarEx(bar, NULL, (LPTSTR)make_menu(), 0))
+		return FALSE;
 	bitmap = CommandBar_AddBitmap(bar, app, 101, 4, 16, 16);
 	if (bitmap >= 0) {
 		for (i = 0; i < 3; ++i) {
@@ -697,6 +698,8 @@ BOOL workspace_create(HWND window, HINSTANCE instance, BOOL (*open_profile)(cons
 		}
 		CommandBar_AddButtons(bar, 3, buttons);
 	}
+	if (!CommandBar_AddAdornments(bar, 0, 0))
+		return FALSE;
 	SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT);
 	for (i = 0; i < 3; ++i) {
 		column.mask = LVCF_TEXT | LVCF_WIDTH;

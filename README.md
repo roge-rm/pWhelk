@@ -4,7 +4,7 @@ pWhelk is a port of [Whelk](https://github.com/roge-rm/Whelk) for the HP 360LX. 
 
 Save a connection and press Enter to open a shell or a serial console. The window uses the same Windows CE menus and lists as pMail. I've tested it in Frond's 360LX so far.
 
-![Saved connections in pWhelk](screenshots/connections.png)
+![Connection list and command bar in pWhelk](screenshots/connections.png)
 
 ## Install
 
@@ -18,7 +18,7 @@ To remove the CAB installation, choose pWhelk in Control Panel > Remove Programs
 
 Choose File > New Connection (Ctrl+N) to save a profile. File > Quick Connect (Ctrl+L) opens a one-off session. Select a saved connection and press Enter or double-tap it.
 
-![New Connection dialogue in pWhelk](screenshots/new-connection.png)
+![File menu in pWhelk](screenshots/file-menu.png)
 
 Connections and settings live in `\pWhelk`. The app keeps two generations of the profile file so it can load the previous one if a write is interrupted.
 
@@ -28,7 +28,11 @@ If you already have a network connection, leave Dial entry blank. To dial from p
 
 The terminal sends keys as you type. Telnet offers VT100 and reports the window size when requested. Set the Enter key's line ending under Options in the saved connection. Shift+Page Up and Shift+Page Down move through scrollback. Drag to select text, then use Edit > Copy or Ctrl+Shift+C. Paste with Ctrl+Shift+V.
 
+![A Telnet session in Frond](screenshots/telnet.png)
+
 ## SSH
+
+![An SSH session in Frond](screenshots/ssh.png)
 
 Create a fresh seed on a trusted computer with `python3 ssh-seed.py` from the portable ZIP, or `python3 tools/ssh-seed.py` from the source checkout. Copy `ssh-seed.bin` to `\pWhelk` on the palmtop, then remove the copy on your transfer media. pWhelk consumes and deletes the seed before starting its first SSH session each time it launches. Keep the seed out of backups and never restore or reuse one. If pWhelk reports that the seed is exhausted, close the app, copy a fresh seed and restart it.
 
@@ -47,6 +51,8 @@ The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client
 - **Session > SSH Files** opens the SFTP window after login. Enter a folder path and choose **Open**. Double-tap a folder to open it. Select a file, choose **Download** and enter a new local file path. **Upload** asks for both paths. Transfers refuse to overwrite an existing file. Closing the window cancels a transfer. After a dropped connection, check the server for an incomplete upload before retrying.
 - **File > Export Connection** writes the selected profile. The file contains its name, group, protocol, host, port and line ending. Usernames, dial entries, keys, passwords, SSH routes and host trust stay on the palmtop. **Import Connection** opens the profile editor for confirmation before saving a new connection.
 - Choose **Serial**, enter the adapter's CE device name such as `COM1:` and set the baud rate. Serial uses 8N1 without hardware or software flow control. The adapter needs a CE 2.0 SH3 driver that exposes a COM port.
+
+![The SFTP file list in Frond](screenshots/sftp.png)
 
 ## Build
 
