@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-import importlib.util
 import os
 import pathlib
 import secrets
@@ -17,13 +16,7 @@ import subprocess
 import tempfile
 import time
 
-
-def support():
-    source = pathlib.Path(__file__).with_name('ssh-probe-frond.py')
-    spec = importlib.util.spec_from_file_location('ssh_probe_frond', source)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+import frond_ce as runner
 
 
 def serve_ready(daemon, port):
@@ -38,8 +31,8 @@ def serve_ready(daemon, port):
     raise RuntimeError('OpenSSH did not listen on the test port')
 
 
-def launch_guest(runner, session, card):
-    emu = runner.CeEmu(session=session, extra=['--serial', 'modem'])
+def launch_guest(frond, session, run, card):
+    emu = runner.CeEmu(frond, session, run, extra=['--serial', 'modem'])
     try:
         desktop = emu.until(runner.ce_desktop, 'desktop', 90)
         emu.must('cf-insert', str(card))
@@ -138,6 +131,7 @@ def reverse_echo(port, verdict, stop):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    runner.add_frond_options(parser)
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument('--changed', action='store_true')
     cases.add_argument('--tools', action='store_true')
@@ -145,12 +139,11 @@ def main():
     parser.add_argument('--binary', type=pathlib.Path, default=pathlib.Path('build/ce/ce-network-test.exe'))
     parser.add_argument('--output', type=pathlib.Path, default=pathlib.Path('build/ssh'))
     args = parser.parse_args()
+    frond, session = runner.frond_inputs(parser, args)
     out = args.output.resolve()
     binary = args.binary.resolve()
-    session = pathlib.Path('/mnt/scratch/pMail/sessions/hp360lx/hp360lx.frond')
     with tempfile.TemporaryDirectory(prefix='client-', dir=out) as folder:
         run = pathlib.Path(folder)
-        runner = support().load_runner(pathlib.Path('../pMail'), run)
         key = run / 'host_key'
         subprocess.run(['ssh-keygen', '-q', '-t', 'ecdsa', '-b', '256', '-N', '', '-f', key], check=True)
         identity = run / 'client.key'
@@ -222,7 +215,7 @@ def main():
             daemon = subprocess.Popen(['/usr/sbin/sshd', '-D', '-e', '-f', config], stderr=log)
             try:
                 serve_ready(daemon, port)
-                emu = launch_guest(runner, session, card)
+                emu = launch_guest(frond, session, run, card)
                 try:
                     for _ in range(180):
                         if 'remote software version libssh2' in (out / 'client-sshd.log').read_text():

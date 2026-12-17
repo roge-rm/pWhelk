@@ -2,7 +2,7 @@
 """Makes a Win32 .res file of 4-bit bitmaps and icons from ce/bitmaps.txt, for
 the CE build's linker (CVTRES turns it into an object). The toolchain has no RC.
 
-Usage: ce-res.py ce/bitmaps.txt build/ce/pmail.res
+Usage: ce-res.py ce/bitmaps.txt build/ce/pwhelk.res
 """
 import struct
 import sys

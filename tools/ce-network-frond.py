@@ -2,7 +2,6 @@
 """Run the focused Telnet, Raw TCP and Remote Networking test in Frond."""
 
 import argparse
-import importlib.util
 import pathlib
 import socket
 import struct
@@ -12,13 +11,7 @@ import threading
 import time
 from contextlib import ExitStack
 
-
-def load_support():
-    source = pathlib.Path(__file__).with_name('ssh-probe-frond.py')
-    spec = importlib.util.spec_from_file_location('ssh_probe_frond', source)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+import frond_ce as runner
 
 
 def serve(listeners, telnet_peer, result, stop):
@@ -67,12 +60,12 @@ def serve(listeners, telnet_peer, result, stop):
             connection.close()
 
 
-def guest(runner, session, binary, work, ports, mode):
+def guest(frond, session, binary, work, ports, mode):
     config = work / 'network.cfg'
     config.write_bytes(struct.pack('!2HB', ports[0], ports[-1], mode))
     card = work / 'card.img'
     runner.ce_card(card, [binary, config])
-    emu = runner.CeEmu(session=session, extra=['--serial', 'modem'])
+    emu = runner.CeEmu(frond, session, work, extra=['--serial', 'modem'])
     try:
         desktop = emu.until(runner.ce_desktop, 'desktop', 90)
         if mode == 2:
@@ -102,13 +95,13 @@ def guest(runner, session, binary, work, ports, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    runner.add_frond_options(parser)
     parser.add_argument('--case', choices=('raw', 'telnet', 'simultaneous', 'serial'), default='raw')
     parser.add_argument('--binary', type=pathlib.Path, default=pathlib.Path('build/ce/ce-network-test.exe'))
     args = parser.parse_args()
+    frond, session = runner.frond_inputs(parser, args)
     mode = 9 if args.case == 'serial' else ('raw', 'telnet', 'simultaneous').index(args.case)
-    support = load_support()
     binary = args.binary.resolve()
-    session = pathlib.Path('/mnt/scratch/pMail/sessions/hp360lx/hp360lx.frond')
     output = binary.parent
     peer_result = []
     stop = threading.Event()
@@ -123,8 +116,7 @@ def main():
         if server:
             server.start()
         try:
-            runner = support.load_runner(pathlib.Path('../pMail'), run)
-            result = guest(runner, session, binary, run, ports or [0], mode)
+            result = guest(frond, session, binary, run, ports or [0], mode)
             (output / f'network-{args.case}.txt').write_text(result)
             print(result, end='')
         finally:

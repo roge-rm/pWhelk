@@ -2,23 +2,16 @@
 """Check pWhelk's CAB in a private copy of the Frond 360LX fixture."""
 
 import argparse
-import importlib.util
 import pathlib
 import shutil
 import tempfile
 import time
 
-
-def load_support():
-    source = pathlib.Path(__file__).with_name('ssh-probe-frond.py')
-    spec = importlib.util.spec_from_file_location('ssh_probe_frond', source)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+import frond_ce as runner
 
 
-def check_install(runner, session, card):
-    emu = runner.CeEmu(session=session)
+def check_install(frond, session, work, card):
+    emu = runner.CeEmu(frond, session, work)
     dark = runner.ce_dark
     workspace = lambda im: (im.size == (640, 240) and dark(im, (0, 0, 600, 22)) > 10000
                             and im.getpixel((113, 140)) < 64 and im.getpixel((112, 140)) > 191)
@@ -143,20 +136,21 @@ def check_install(runner, session, card):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    runner.add_frond_options(parser)
     parser.add_argument('--cab', type=pathlib.Path, default=pathlib.Path('build/ce/pWhelk-ce-sh3.cab'))
-    cab = parser.parse_args().cab.resolve()
+    args = parser.parse_args()
+    frond, session = runner.frond_inputs(parser, args)
+    cab = args.cab.resolve()
     output = cab.parent
-    session = pathlib.Path('/mnt/scratch/pMail/sessions/hp360lx/hp360lx.frond')
     with tempfile.TemporaryDirectory(prefix='cab-test-', dir=output) as directory:
         work = pathlib.Path(directory)
-        runner = load_support().load_runner(pathlib.Path('../pMail'), work)
         first, second = work / 'setup.cab', work / 'upgrade.cab'
         for destination in (first, second):
             shutil.copyfile(cab, destination)
         card = work / 'card.img'
         runner.ce_card(card, [first, second])
         try:
-            check_install(runner, session, card)
+            check_install(frond, session, work, card)
         finally:
             for name in ('cab-*.png', 'ce-fail.png'):
                 for shot in work.glob(name):

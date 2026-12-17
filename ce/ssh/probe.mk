@@ -1,28 +1,39 @@
-PMAIL ?= ../pMail
 SSH_OUT = build/ssh
 SSH_VERSION = 1.11.1
 LIBSSH2 = $(SSH_OUT)/libssh2-$(SSH_VERSION)
 SSH_ARCHIVE = $(SSH_OUT)/libssh2-$(SSH_VERSION).tar.gz
 SSH_SHA256 = d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7
-PMAIL_CE = $(PMAIL)/build/ce
 SSH_COMPAT = ce/ssh/include
-PMAIL_MBED = $(PMAIL)/third_party/mbedtls
+CE_RUNTIME = ce/runtime
+CE_LIBC = $(CE_RUNTIME)/libc
+MBED_VERSION = 3.6.8
+MBED_TLS = $(SSH_OUT)/mbedtls-$(MBED_VERSION)
+MBED_ARCHIVE = $(MBED_TLS).tar.bz2
+MBED_SHA256 = bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+MBED_SOURCES = aes asn1parse asn1write bignum bignum_core chacha20 chachapoly cipher cipher_wrap \
+	constant_time ctr_drbg ecdh ecdsa ecp ecp_curves gcm md oid pk pk_ecc pk_wrap pkparse \
+	platform platform_util poly1305 psa_crypto psa_crypto_aead psa_crypto_cipher \
+	psa_crypto_client psa_crypto_driver_wrappers_no_static psa_crypto_ecp psa_crypto_hash \
+	psa_crypto_mac psa_crypto_rsa psa_crypto_slot_management psa_util rsa rsa_alt_helpers \
+	sha1 sha256 sha512
+MBED_OBJECTS = $(addprefix $(SSH_OUT)/mb-,$(addsuffix .obj,$(MBED_SOURCES)))
 SSH_CPP = cpp -undef -nostdinc -w -DNDEBUG -D_WIN32 -DHAVE_CONFIG_H -DPM_CE_CPP -DPM_CE \
-	-I$(SSH_COMPAT) -I$(PMAIL)/ce/libc -I$(LIBSSH2)/include -I$(LIBSSH2)/src \
-	-Ice/ssh -I$(PMAIL)/core -I$(PMAIL_MBED)/include -DMBEDTLS_CONFIG_FILE='"mbed-config.h"' \
+	-I$(SSH_COMPAT) -I$(CE_LIBC) -I$(LIBSSH2)/include -I$(LIBSSH2)/src \
+	-Ice/ssh -I$(MBED_TLS)/include -DMBEDTLS_CONFIG_FILE='"mbed-config.h"' \
 	-include ce/ssh/port.h
 SSH_SOURCES = bcrypt_pbkdf chacha cipher-chachapoly keepalive poly1305 channel comp crypt crypto global hostkey kex mac misc packet pem session transport userauth userauth_kbd_packet version
 SSH_SFTP = $(SSH_OUT)/sftp.obj
 SSH_OBJECTS = $(addsuffix .obj,$(addprefix $(SSH_OUT)/,$(SSH_SOURCES)))
-SSH_CIPHERS = $(addprefix $(SSH_OUT)/mb-,aes.obj cipher.obj cipher_wrap.obj)
-SSH_RUNTIME = $(addprefix $(PMAIL_CE)/,libc.obj rt.obj mla.obj) $(SSH_CIPHERS) $(PMAIL_CE)/mbedtls.lib
+SSH_RUNTIME = $(addprefix $(SSH_OUT)/,libc.obj rt.obj mla.obj mbedtls.lib)
 
 .PHONY: ssh-probe
 ssh-probe: $(SSH_OUT)/ssh-probe.exe
 
 $(SSH_ARCHIVE):
 	mkdir -p $(@D)
-	curl -fL https://www.libssh2.org/download/$(notdir $@) -o $@
+	curl -fL https://www.libssh2.org/download/$(notdir $@) -o $@.tmp
+	printf '%s  %s\n' $(SSH_SHA256) $@.tmp | sha256sum -c -
+	mv $@.tmp $@
 
 $(LIBSSH2)/.prepared: $(SSH_ARCHIVE) tools/prepare-libssh2.py
 	printf '%s  %s\n' $(SSH_SHA256) $< | sha256sum -c -
@@ -31,9 +42,9 @@ $(LIBSSH2)/.prepared: $(SSH_ARCHIVE) tools/prepare-libssh2.py
 	mv $(LIBSSH2)/src/mbedtls-ce.c $(LIBSSH2)/src/mbedtls.c
 	touch $@
 
-$(SSH_OUT)/%.c: $(LIBSSH2)/.prepared ce/ssh/probe.mk ce/ssh/port.h ce/ssh/mbed-config.h $(wildcard $(SSH_COMPAT)/*.h $(SSH_COMPAT)/sys/*.h)
+$(SSH_OUT)/%.c: $(LIBSSH2)/.prepared $(MBED_TLS)/.prepared ce/ssh/probe.mk ce/ssh/port.h ce/ssh/mbed-config.h tools/c99to89.py $(wildcard $(SSH_COMPAT)/*.h $(SSH_COMPAT)/sys/*.h $(CE_LIBC)/*.h)
 	$(SSH_CPP) $(LIBSSH2)/src/$*.c > $@.i
-	python3 $(PMAIL)/tools/c99to89.py $@.i $@
+	python3 tools/c99to89.py $@.i $@
 
 $(SSH_OUT)/%.obj: $(SSH_OUT)/%.c
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W2 /O2 $(CE_DEFINES) /Fo"$(call win,$@)" "$(call win,$<)"
@@ -42,19 +53,53 @@ $(SSH_OUT)/probe.obj: ce/ssh/probe.c $(LIBSSH2)/.prepared
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /D_CRTIMP= $(CE_DEFINES) \
 		/I"$(CE_INCLUDE)" /Fo"$(call win,$@)" "$(call win,$<)"
 
-$(SSH_OUT)/probe-runtime.obj: ce/ssh/probe-runtime.c
+$(SSH_OUT)/probe-runtime.obj: ce/ssh/probe-runtime.c ce/ssh/probe.mk $(wildcard $(CE_LIBC)/*.h)
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 $(CE_DEFINES) \
-		/I"$(call win,$(PMAIL)/ce/libc)" /Fo"$(call win,$@)" "$(call win,$<)"
+		/I"$(call win,$(CE_LIBC))" /Fo"$(call win,$@)" "$(call win,$<)"
 
 $(SSH_OUT)/ssh-probe.exe: $(SSH_OUT)/probe.obj $(SSH_OUT)/probe-runtime.obj $(SSH_OBJECTS) $(SSH_RUNTIME) $(OUT)/coredll.lib $(OUT)/winsock.lib
 	$(CE_WINE) "$(CE_BIN)\LINK.EXE" /nologo /subsystem:windowsce,2.00 /machine:SH3 \
 		/entry:WinMain /nodefaultlib /stack:0x20000 /out:"$(call win,$@)" $(foreach file,$^,"$(call win,$(file))")
 
-$(SSH_OUT)/mb-%.c: $(PMAIL_MBED)/library/%.c $(PMAIL)/core/pm_mbedtls_config.h ce/ssh/mbed-config.h ce/ssh/probe.mk | $(LIBSSH2)/.prepared
-	cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute -I$(PMAIL)/ce/libc -I$(PMAIL)/core \
-		-I$(PMAIL_MBED)/include -I$(PMAIL_MBED)/library -Ice/ssh -DMBEDTLS_CONFIG_FILE='"mbed-config.h"' \
-		-DPM_CE -DPM_CE_CPP -D_SH3_ $< > $@.i
-	python3 $(PMAIL)/tools/c99to89.py $@.i $@
+$(MBED_ARCHIVE):
+	mkdir -p $(@D)
+	curl -fL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$(MBED_VERSION)/$(notdir $@) -o $@.tmp
+	printf '%s  %s\n' $(MBED_SHA256) $@.tmp | sha256sum -c -
+	mv $@.tmp $@
+
+$(MBED_TLS)/.prepared: $(MBED_ARCHIVE) ce/ssh/probe.mk
+	printf '%s  %s\n' $(MBED_SHA256) $< | sha256sum -c -
+	tar -xf $< -C $(SSH_OUT) $(notdir $(MBED_TLS))/include $(notdir $(MBED_TLS))/library $(notdir $(MBED_TLS))/LICENSE
+	touch $@
+
+$(SSH_OUT)/mb-%.c: $(MBED_TLS)/.prepared ce/ssh/mbed-config.h ce/ssh/probe.mk tools/c99to89.py $(wildcard $(CE_LIBC)/*.h)
+	cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute -I$(CE_LIBC) \
+		-I$(MBED_TLS)/include -I$(MBED_TLS)/library -Ice/ssh -DMBEDTLS_CONFIG_FILE='"mbed-config.h"' \
+		-DPM_CE -DPM_CE_CPP -D_SH3_ $(MBED_TLS)/library/$*.c > $@.i
+	python3 tools/c99to89.py $@.i $@
+
+# SHCL /O2 produces incorrect SHA-384 and SHA-512 digests on SH3.
+$(SSH_OUT)/mb-sha512.obj: $(SSH_OUT)/mb-sha512.c
+	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W1 /Od $(CE_DEFINES) /Fo"$(call win,$@)" "$(call win,$<)"
+	test -s $@
+
+$(SSH_OUT)/mb-%.obj: $(SSH_OUT)/mb-%.c
+	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W1 /O2 $(CE_DEFINES) /Fo"$(call win,$@)" "$(call win,$<)"
+	test -s $@
+
+$(SSH_OUT)/mbedtls.lib: $(MBED_OBJECTS)
+	rm -f $@
+	$(CE_WINE) "$(CE_BIN)\LIB.EXE" /nologo /machine:SH3 /out:"$(call win,$@)" $(foreach file,$^,"$(call win,$(file))")
+	test -s $@
+
+$(SSH_OUT)/libc.obj $(SSH_OUT)/rt.obj: $(SSH_OUT)/%.obj: $(CE_RUNTIME)/%.c ce/ssh/probe.mk $(wildcard $(CE_LIBC)/*.h) | $(LIBSSH2)/.prepared
+	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 $(CE_DEFINES) \
+		/I"$(call win,$(CE_LIBC))" /Fo"$(call win,$@)" "$(call win,$<)"
+	test -s $@
+
+$(SSH_OUT)/mla.obj: $(CE_RUNTIME)/mla.asm ce/ssh/probe.mk | $(LIBSSH2)/.prepared
+	$(CE_WINE) "$(CE_BIN)\SHASM.EXE" -nologo -cpu=SH3 -Fo"$(call win,$@)" "$(call win,$<)"
+	test -s $@
 
 $(OUT)/ssh-runtime.obj: ce/ssh/runtime.c Makefile | $(OUT)
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /D_CRTIMP= $(CE_DEFINES) \

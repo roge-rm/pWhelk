@@ -1,5 +1,7 @@
-CE_PREFIX ?= /mnt/scratch/pMail/wine-evc3
-CE_WINE = WINEPREFIX="$(CE_PREFIX)" WINEDEBUG=-all wine
+CE_CACHE ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/pWhelk
+CE_PREFIX ?= $(CE_CACHE)/wine-evc3
+CE_ISO_DIR ?= $(CE_CACHE)/evc3
+CE_WINE = WINEPREFIX="$(abspath $(CE_PREFIX))" WINEDEBUG=-all wine
 CE_BIN = C:\evc3\cd1\WCE\WCE200\BIN
 CE_INCLUDE = C:\evc3\cd2\HPC30SDK\INCLUDE
 CE_DEFINES = /DSHx /DSH3 /D_SH3_ /DUNDER_CE=200 /D_WIN32_WCE=200 /DUNICODE /D_UNICODE
@@ -9,8 +11,11 @@ CE_IMPORTS = ce/coredll.def ce/winsock.def ce/commctrl.def
 win = $(subst /,\,$(1))
 
 .DELETE_ON_ERROR:
-.PHONY: all check-ce test-telnet test-profiles test-terminal test-advanced-tools
+.PHONY: all ce-toolchain check-ce test-telnet test-profiles test-terminal test-advanced-tools
 all: $(OUT)/pWhelk.exe
+
+ce-toolchain:
+	sh tools/ce-toolchain.sh "$(abspath $(CE_PREFIX))" "$(abspath $(CE_ISO_DIR))"
 
 check-ce: $(OUT)/pWhelk.exe
 	python3 tools/check-ce-pe.py $< $(CE_IMPORTS)

@@ -4,7 +4,6 @@
 import argparse
 import base64
 import hashlib
-import importlib.util
 import pathlib
 import secrets
 import socket
@@ -13,23 +12,10 @@ import subprocess
 import tempfile
 import time
 
-
-def load_runner(pmail, run):
-    source = pmail / 'tools' / 'frond-run.py'
-    spec = importlib.util.spec_from_file_location('pMail_frond_runner', source)
-    runner = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(runner)
-    runner.BUILD = run
-    runner.SESSIONS = run / 'sessions'
-    runner.SESSIONS.mkdir()
-    runner.SHOTS = run
-    ce_dir = run / 'ce'
-    ce_dir.mkdir()
-    (ce_dir / 'frond').symlink_to(pathlib.Path(runner.CE_FROND).resolve())
-    return runner
+import frond_ce as runner
 
 
-def test(runner, binary, session, run, state):
+def test(frond, binary, session, run, state):
     key = state / 'host_key'
     subprocess.run(['ssh-keygen', '-q', '-t', 'ecdsa', '-b', '256', '-N', '', '-f', key], check=True)
     public_key = key.with_suffix('.pub').read_text().split()[1]
@@ -64,7 +50,7 @@ def test(runner, binary, session, run, state):
                     time.sleep(0.1)
             else:
                 raise RuntimeError('OpenSSH did not listen on the test port')
-            emu = runner.CeEmu(session=session, extra=['--serial', 'modem'])
+            emu = runner.CeEmu(frond, session, run, extra=['--serial', 'modem'])
             try:
                 desktop = emu.until(runner.ce_desktop, 'desktop', 90)
                 emu.must('cf-insert', str(card))
@@ -108,17 +94,16 @@ def test(runner, binary, session, run, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pmail', type=pathlib.Path, default=pathlib.Path('../pMail'))
-    parser.add_argument('--session', type=pathlib.Path, default=pathlib.Path('/mnt/scratch/pMail/sessions/hp360lx/hp360lx.frond'))
+    runner.add_frond_options(parser)
     parser.add_argument('--binary', type=pathlib.Path, default=pathlib.Path('build/ssh/ssh-probe.exe'))
     parser.add_argument('--output', type=pathlib.Path, default=pathlib.Path('build/ssh'))
     args = parser.parse_args()
+    frond, session = runner.frond_inputs(parser, args)
     with tempfile.TemporaryDirectory(prefix='frond-', dir=args.output.resolve()) as folder:
         run = pathlib.Path(folder)
-        runner = load_runner(args.pmail, run)
         with tempfile.TemporaryDirectory(prefix='ssh-probe-', dir=run) as scratch:
             try:
-                test(runner, args.binary.resolve(), args.session.resolve(), run, pathlib.Path(scratch))
+                test(frond, args.binary.resolve(), session, run, pathlib.Path(scratch))
             finally:
                 for name in ('result.txt', 'sshd.log', 'ssh-probe-fail.png', 'ce/frond.log'):
                     log = run / name

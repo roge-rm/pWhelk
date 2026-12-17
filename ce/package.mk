@@ -9,7 +9,7 @@ packages: cab portable
 cab: $(CE_CAB)
 portable: $(CE_ZIP)
 
-$(CE_NOTICES): LICENSE $(LIBSSH2)/.prepared $(PMAIL_MBED)/LICENSE ce/package.mk | $(OUT)
+$(CE_NOTICES): LICENSE $(LIBSSH2)/.prepared $(MBED_TLS)/.prepared ce/package.mk | $(OUT)
 	set -e; { printf 'pWhelk and the pMail Windows CE runtime use the GNU GPL v3.\n\n'; \
 		cat LICENSE; \
 		printf '\n\nlibssh2 %s\n\n' '$(SSH_VERSION)'; \
@@ -18,8 +18,8 @@ $(CE_NOTICES): LICENSE $(LIBSSH2)/.prepared $(PMAIL_MBED)/LICENSE ce/package.mk 
 			printf '\n%s.c\n' "$$name"; \
 			sed -n '/SPDX-License-Identifier/{p;n;p;q;};p' "$(LIBSSH2)/src/$$name.c"; \
 		done; \
-		printf '\n\nMbed TLS 3.6.8 (used under the GNU GPL v2 or later)\n\n'; \
-		cat '$(PMAIL_MBED)/LICENSE'; } > "$@"
+		printf '\n\nMbed TLS %s (used under the GNU GPL v2 or later)\n\n' '$(MBED_VERSION)'; \
+		cat '$(MBED_TLS)/LICENSE'; } > "$@"
 
 $(CE_CAB): $(OUT)/pWhelk.exe $(CE_NOTICES) ce/pWhelk.inf ce/package.mk
 	mkdir -p "$(CAB_STAGE)"

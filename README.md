@@ -50,18 +50,25 @@ The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client
 
 ## Build
 
-Use the WCE200 SH3 tools from eMbedded Visual Tools 3.0 and the H/PC 2000 headers under Wine. From the pMail checkout, run `tools/ce-toolchain.sh` if its Wine prefix needs setting up. The Makefile uses `/mnt/scratch/pMail/wine-evc3` by default. Set `CE_PREFIX` to use a different prefix with the same layout.
+On Linux, install Wine with 32-bit support, GNU Make, GCC, Python 3, curl and 7-Zip. Set up the WCE200 SH3 compiler and H/PC 2000 SDK once.
 
 ```sh
+heavy build make ce-toolchain
 heavy build make
 ```
+
+If your machine doesn't have `heavy`, run the commands from `make` onward. The setup downloads and checks the two eMbedded Visual Tools 3.0 disc images. It extracts the tools into pWhelk's Wine prefix. Set `CE_ISO_DIR` if you already have the images. The default cache is `~/.cache/pWhelk`, or `pWhelk` under `XDG_CACHE_HOME` when it's set. Set `CE_CACHE` to move the cache or `CE_PREFIX` to use an existing prefix with the same layout.
 
 The build produces `build/ce/pWhelk.exe`. Copy it to the palmtop or its storage card and open it from Explorer.
 
 Run `heavy build make packages` for the CAB and portable ZIP in `build/ce`. The CAB uses CabWiz from the H/PC 2000 SDK.
 
-The linker enters at `WinMain` in `ce/pwhelk.c`. The SSH build uses pMail's CE runtime objects and Mbed TLS library, with AES-CTR objects rebuilt for pWhelk. Set `PMAIL` to an alternate checkout with those build outputs. The build downloads the pinned libssh2 source archive and verifies its SHA-256. The import libraries are built from `ce/coredll.def`, `ce/winsock.def` and `ce/commctrl.def`, using the HP 360LX ROM ordinals recorded by pMail. When adding a CE API, check it against pMail's ROM exports before adding it to an import definition.
+The linker enters at `WinMain` in `ce/pwhelk.c`. The build downloads the pinned libssh2 and Mbed TLS source archives and verifies their SHA-256 hashes. It builds the CE runtime and both libraries from source. The import libraries use the HP 360LX ROM ordinals in `ce/coredll.def`, `ce/winsock.def` and `ce/commctrl.def`.
 
 Run the PE header and import checks with `heavy build make check-ce`. The focused host targets are `test-telnet`, `test-profiles`, `test-terminal` and `test-advanced-tools`.
 
-With pMail's 360LX fixture and Frond set up, build the networking test with `heavy build make ce-network-test`. Run `python3 tools/ce-network-frond.py --case raw` or use `--case telnet`. The tests use Frond's modem and loopback peers. The `--case simultaneous` option exercises two sockets on the same PPP link. Use `--case serial` for the emulated COM1 modem. Use `python3 tools/ssh-client-frond.py --tools` for SSH forwarding and SFTP, or `--route http`, `--route socks` and `--route jump` for the SSH route fixtures.
+For the Frond tests, save a 360LX session after the Windows CE setup wizard. Pass the `.frond` file with `--session` or set `PWHELK_FROND_SESSION`. If Frond isn't on your path, pass the executable with `--frond` or set `PWHELK_FROND`. The scripts use Pillow and mtools. The SSH fixtures also use OpenSSH server and `ssh-keygen`.
+
+Build the networking test with `heavy build make ce-network-test`. Run `python3 tools/ce-network-frond.py --case raw` or use `--case telnet`. The tests use Frond's modem and loopback peers. The `--case simultaneous` option exercises two sockets on the same PPP link. Use `--case serial` for the emulated COM1 modem.
+
+Use `python3 tools/ssh-client-frond.py --tools` for SSH forwarding and SFTP, or `--route http`, `--route socks` and `--route jump` for the SSH route fixtures. Pass the same Frond and session options to these scripts.
