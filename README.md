@@ -1,0 +1,67 @@
+# pWhelk
+
+pWhelk is a port of [Whelk](https://github.com/roge-rm/Whelk) for the HP 360LX. It runs on Windows CE 2.0 on SH3.
+
+Save a connection and press Enter to open a shell or a serial console. The window uses the same Windows CE menus and lists as pMail. I've tested it in Frond's 360LX so far.
+
+![Saved connections in pWhelk](screenshots/connections.png)
+
+## Install
+
+Copy `pWhelk-ce-sh3.cab` to the palmtop or its storage card and open it from Explorer. Accept the default installation folder, then launch pWhelk from Start > Programs. For an upgrade, close pWhelk before opening the new CAB.
+
+To run from a card, extract `pWhelk-ce-sh3.zip` on your computer and copy `pWhelk.exe` to the card. Open it from Explorer. The ZIP also has the SSH seed tool for your computer.
+
+To remove the CAB installation, choose pWhelk in Control Panel > Remove Programs. Keep or remove `\pWhelk` separately. It contains your connection settings, saved SSH host keys and identity paths.
+
+## Connections
+
+Choose File > New Connection (Ctrl+N) to save a profile. File > Quick Connect (Ctrl+L) opens a one-off session. Select a saved connection and press Enter or double-tap it.
+
+![New Connection dialogue in pWhelk](screenshots/new-connection.png)
+
+Connections and settings live in `\pWhelk`. The app keeps two generations of the profile file so it can load the previous one if a write is interrupted.
+
+The current build opens up to four SSH, Telnet or Raw TCP sessions using hostnames or IPv4 addresses. Use Session > Connections to leave a session open and return to the connection list. Use the Sessions menu or Ctrl+Tab to switch between sessions. Session > Disconnect cancels a pending connection or closes an open one. Choose Session > Reconnect to open it again.
+
+If you already have a network connection, leave Dial entry blank. To dial from pWhelk, make the entry in Remote Networking and type its name under Options in the saved connection. pWhelk shares a dialled link between its sessions and hangs it up when the last one disconnects. A link already connected by Remote Networking stays up.
+
+The terminal sends keys as you type. Telnet offers VT100 and reports the window size when requested. Set the Enter key's line ending under Options in the saved connection. Shift+Page Up and Shift+Page Down move through scrollback. Drag to select text, then use Edit > Copy or Ctrl+Shift+C. Paste with Ctrl+Shift+V.
+
+## SSH
+
+Create a fresh seed on a trusted computer with `python3 ssh-seed.py` from the portable ZIP, or `python3 tools/ssh-seed.py` from the source checkout. Copy `ssh-seed.bin` to `\pWhelk` on the palmtop, then remove the copy on your transfer media. pWhelk consumes and deletes the seed before starting its first SSH session each time it launches. Keep the seed out of backups and never restore or reuse one. If pWhelk reports that the seed is exhausted, close the app, copy a fresh seed and restart it.
+
+Choose SSH and enter a username in the connection properties, or leave it blank to be prompted. Compare the SHA-256 fingerprint with the server's when pWhelk asks whether to trust a new host key. If the key changes, pWhelk will show both fingerprints and stop before login. Confirm the change separately, then remove the exact host record shown in the dialogue and reconnect to accept the replacement key.
+
+Login supports passwords, keyboard-interactive prompts and passphrase-protected OpenSSH ECDSA P-256 keys. Generate a key with `ssh-keygen -t ecdsa -b 256 -Z aes256-ctr` and set a passphrase. Copy the encrypted key and its corresponding `.pub` file to the palmtop, then enter the private key's path when prompted. After a successful key login, pWhelk remembers the path for that username. Passwords, passphrases and key material are kept out of connection records.
+
+The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client offers ChaCha20-Poly1305 and AES-CTR with SHA-2 MACs.
+
+## Connection tools
+
+- **Edit > Find** searches the active terminal and retained scrollback one row at a time. **Find Previous** continues towards older matches. **Session > Start Log** writes incoming terminal bytes to a new file, including escape sequences. **Stop Log** closes it.
+- Use **Edit > Save Snippet** to save a command by name. Write a placeholder as `{{name}}`. **Type Snippet** asks for a value once per placeholder and sends the result as text. Press Enter when it is ready to run. To remove a snippet, delete its file from `\pWhelk` in Explorer.
+- Use the **Forwarding** menu in an SSH session to start one local or remote port forward or a SOCKS5 listener. Listeners request a loopback bind and handle one stream at a time. A remote forward takes a numeric IPv4 target on the palmtop's network. SOCKS5 supports unauthenticated IPv4 and hostname requests. The SSH server's forwarding policy still applies.
+- Select a saved SSH connection and use **Connection > SSH Route** to set a single SSH jump host, SOCKS5 proxy or HTTP CONNECT proxy. Proxy settings use no authentication. pWhelk checks both SSH host keys when using a jump host. If you change the saved connection's name, host, username or port, set its route again.
+- **Session > SSH Files** opens the SFTP window after login. Enter a folder path and choose **Open**. Double-tap a folder to open it. Select a file, choose **Download** and enter a new local file path. **Upload** asks for both paths. Transfers refuse to overwrite an existing file. Closing the window cancels a transfer. After a dropped connection, check the server for an incomplete upload before retrying.
+- **File > Export Connection** writes the selected profile. The file contains its name, group, protocol, host, port and line ending. Usernames, dial entries, keys, passwords, SSH routes and host trust stay on the palmtop. **Import Connection** opens the profile editor for confirmation before saving a new connection.
+- Choose **Serial**, enter the adapter's CE device name such as `COM1:` and set the baud rate. Serial uses 8N1 without hardware or software flow control. The adapter needs a CE 2.0 SH3 driver that exposes a COM port.
+
+## Build
+
+Use the WCE200 SH3 tools from eMbedded Visual Tools 3.0 and the H/PC 2000 headers under Wine. From the pMail checkout, run `tools/ce-toolchain.sh` if its Wine prefix needs setting up. The Makefile uses `/mnt/scratch/pMail/wine-evc3` by default. Set `CE_PREFIX` to use a different prefix with the same layout.
+
+```sh
+heavy build make
+```
+
+The build produces `build/ce/pWhelk.exe`. Copy it to the palmtop or its storage card and open it from Explorer.
+
+Run `heavy build make packages` for the CAB and portable ZIP in `build/ce`. The CAB uses CabWiz from the H/PC 2000 SDK.
+
+The linker enters at `WinMain` in `ce/pwhelk.c`. The SSH build uses pMail's CE runtime objects and Mbed TLS library, with AES-CTR objects rebuilt for pWhelk. Set `PMAIL` to an alternate checkout with those build outputs. The build downloads the pinned libssh2 source archive and verifies its SHA-256. The import libraries are built from `ce/coredll.def`, `ce/winsock.def` and `ce/commctrl.def`, using the HP 360LX ROM ordinals recorded by pMail. When adding a CE API, check it against pMail's ROM exports before adding it to an import definition.
+
+Run the PE header and import checks with `heavy build make check-ce`. The focused host targets are `test-telnet`, `test-profiles`, `test-terminal` and `test-advanced-tools`.
+
+With pMail's 360LX fixture and Frond set up, build the networking test with `heavy build make ce-network-test`. Run `python3 tools/ce-network-frond.py --case raw` or use `--case telnet`. The tests use Frond's modem and loopback peers. The `--case simultaneous` option exercises two sockets on the same PPP link. Use `--case serial` for the emulated COM1 modem. Use `python3 tools/ssh-client-frond.py --tools` for SSH forwarding and SFTP, or `--route http`, `--route socks` and `--route jump` for the SSH route fixtures.

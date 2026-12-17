@@ -1,0 +1,9 @@
+LIBRARY COMMCTRL
+EXPORTS
+    CommandBar_AddBitmap @9 NONAME
+    CommandBar_Create @10 NONAME
+    CommandBar_Height @14 NONAME
+    CommandBar_InsertMenubarEx @18 NONAME
+    CommandBar_Show @19 NONAME
+    CreateStatusWindowW @21 NONAME
+    InitCommonControls @37 NONAME

@@ -1,0 +1,18 @@
+/build/
+__pycache__/
+
+# Local plans, handoffs and agent settings
+AGENTS.md
+CLAUDE.md
+HANDOFF.md
+PLAN.md
+.agents/
+.claude/
+.codex/
+.worktrees/
+
+# Local credentials and SSH seeds
+.aws/
+.env
+.env.*
+ssh-seed.bin

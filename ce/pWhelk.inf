@@ -1,0 +1,36 @@
+[Version]
+Signature="$Windows NT$"
+Provider="pWhelk"
+CESignature="$Windows CE$"
+
+[CEStrings]
+AppName="pWhelk"
+InstallDir=%CE1%\%AppName%
+
+[CEDevice]
+ProcessorType=10003
+VersionMin=2.0
+VersionMax=2.0
+
+[DefaultInstall]
+CopyFiles=Files.App
+CEShortcuts=Links
+
+[SourceDisksNames]
+1=,"pWhelk",,.
+
+[SourceDisksFiles]
+pWhelk.exe=1
+Licences.txt=1
+
+[DestinationDirs]
+Files.App=0,%InstallDir%
+Links=0,\Windows\Programs
+DefaultDestDir=0,%InstallDir%
+
+[Files.App]
+pWhelk.exe,,,0
+Licences.txt,,,0
+
+[Links]
+pWhelk,0,pWhelk.exe

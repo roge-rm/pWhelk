@@ -1,0 +1,139 @@
+#include <windows.h>
+#include "dialog.h"
+#include "client.h"
+
+typedef struct {
+	LPCWSTR title, label;
+	WCHAR *text;
+	int capacity;
+	BOOL secret;
+	const int *choices;
+	int count, method;
+} Prompt;
+
+static Prompt *current;
+static HINSTANCE app_instance;
+
+void ssh_set_instance(HINSTANCE instance)
+{
+	app_instance = instance;
+}
+
+static HWND control(HWND dialog, LPCWSTR type, LPCWSTR text, DWORD style, int id,
+                    int x, int y, int width, int height)
+{
+	return CreateWindowExW(0, type, text, WS_CHILD | WS_VISIBLE | style, x, y, width, height,
+		dialog, (HMENU)id, app_instance, NULL);
+}
+
+static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	static const WCHAR *const methods[] = {L"Password", L"Keyboard-interactive", L"Encrypted key file"};
+	HWND entry;
+	int index;
+
+	(void)lparam;
+	switch (message) {
+	case WM_INITDIALOG:
+		SetWindowTextW(dialog, current->title);
+		if (!control(dialog, L"STATIC", current->label, 0, 0, 8, 7, 320, 46) ||
+		    !control(dialog, L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, 162, 87, 72, 22) ||
+		    !control(dialog, L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL, 249, 87, 72, 22)) {
+			EndDialog(dialog, IDCANCEL);
+			return TRUE;
+		}
+		if (current->choices) {
+			entry = control(dialog, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+				10, 8, 54, 311, 70);
+			if (entry) {
+				for (index = 0; index < current->count; ++index)
+					SendMessageW(entry, CB_ADDSTRING, 0, (LPARAM)methods[current->choices[index]]);
+				SendMessageW(entry, CB_SETCURSEL, 0, 0);
+			}
+		} else {
+			entry = control(dialog, L"EDIT", current->text, WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL |
+				(current->secret ? ES_PASSWORD : 0), 10, 8, 55, 311, 22);
+			if (entry) {
+				SendMessageW(entry, EM_LIMITTEXT, current->capacity - 1, 0);
+				SendMessageW(entry, EM_SETSEL, 0, -1);
+			}
+		}
+		if (!entry)
+			EndDialog(dialog, IDCANCEL);
+		else
+			SetFocus(entry);
+		return FALSE;
+	case WM_COMMAND:
+		if (LOWORD(wparam) == IDOK) {
+			entry = GetDlgItem(dialog, 10);
+			if (current->choices) {
+				index = SendMessageW(entry, CB_GETCURSEL, 0, 0);
+				if (index < 0 || index >= current->count)
+					return TRUE;
+				current->method = current->choices[index];
+			} else {
+				GetWindowTextW(entry, current->text, current->capacity);
+				SetWindowTextW(entry, L"");
+			}
+			EndDialog(dialog, IDOK);
+			return TRUE;
+		}
+		if (LOWORD(wparam) == IDCANCEL) {
+			entry = GetDlgItem(dialog, 10);
+			if (entry && current->secret)
+				SetWindowTextW(entry, L"");
+			EndDialog(dialog, IDCANCEL);
+			return TRUE;
+		}
+		break;
+	}
+	return FALSE;
+}
+
+static BOOL show_prompt(HWND parent, Prompt *prompt)
+{
+	DWORD layout[8];
+	DLGTEMPLATE *dialog = (DLGTEMPLATE *)layout;
+	int i;
+	BOOL result;
+
+	if (current)
+		return FALSE;
+	for (i = 0; i < sizeof layout / sizeof layout[0]; ++i)
+		layout[i] = 0;
+	dialog->style = WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER;
+	dialog->cx = 226;
+	dialog->cy = 78;
+	current = prompt;
+	result = DialogBoxIndirectParamW(app_instance, dialog, parent, dialog_proc, 0) == IDOK;
+	current = NULL;
+	return result;
+}
+
+BOOL ssh_prompt(HWND parent, LPCWSTR title, LPCWSTR label, BOOL secret, WCHAR *text, int capacity)
+{
+	Prompt prompt;
+	prompt.title = title;
+	prompt.label = label;
+	prompt.text = text;
+	prompt.capacity = capacity;
+	prompt.secret = secret;
+	prompt.choices = NULL;
+	return show_prompt(parent, &prompt);
+}
+
+BOOL ssh_prompt_active(void)
+{
+	return current != NULL;
+}
+
+int ssh_method(HWND parent, const int *choices, int count)
+{
+	Prompt prompt;
+	prompt.title = L"SSH Login";
+	prompt.label = L"Authentication method";
+	prompt.choices = choices;
+	prompt.count = count;
+	prompt.secret = FALSE;
+	return show_prompt(parent, &prompt) ? prompt.method : -1;
+}

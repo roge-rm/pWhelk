@@ -1,0 +1,169 @@
+#include <windows.h>
+#include "client.h"
+#include "dialog.h"
+
+enum { PATH_FIELD = 700, FILE_LIST, STATUS, OPEN_FOLDER, DOWNLOAD_FILE, UPLOAD_FILE };
+typedef struct {
+	HINSTANCE instance;
+	SshClient **slot, *original;
+	WCHAR directory[256];
+} FileWindow;
+
+static FileWindow *current;
+
+static SshClient *client_at_window(void)
+{
+	return *current->slot == current->original ? current->original : NULL;
+}
+
+static HWND control(HWND dialog, LPCWSTR kind, LPCWSTR text, DWORD style, int id,
+                    int x, int y, int width, int height)
+{
+	return CreateWindowExW(0, kind, text, WS_CHILD | WS_VISIBLE | style, x, y, width, height,
+		dialog, (HMENU)id, current->instance, NULL);
+}
+
+static BOOL append_text(WCHAR *dest, LPCWSTR text, int *length, int capacity)
+{
+	while (*text && *length + 1 < capacity)
+		dest[(*length)++] = *text++;
+	dest[*length] = 0;
+	return !*text;
+}
+
+static BOOL selected_path(HWND dialog, WCHAR *path, WCHAR *name)
+{
+	HWND list = GetDlgItem(dialog, FILE_LIST);
+	int selection = SendMessageW(list, LB_GETCURSEL, 0, 0);
+	int size = 0;
+
+	if (selection < 0 || SendMessageW(list, LB_GETTEXTLEN, selection, 0) >= 256)
+		return FALSE;
+	if (SendMessageW(list, LB_GETTEXT, selection, (LPARAM)name) <= 0)
+		return FALSE;
+	return append_text(path, current->directory, &size, 256) &&
+		(path[size - 1] == '/' || append_text(path, L"/", &size, 256)) &&
+		append_text(path, name, &size, 256);
+}
+
+static void operation(HWND dialog, int id)
+{
+	SshClient *ssh = client_at_window();
+	WCHAR local[MAX_PATH] = L"\\My Documents\\";
+	WCHAR path[256], name[256] = L"";
+	int size = 0, action = SSH_FILES_BROWSE;
+	WCHAR *p;
+
+	if (!ssh || ssh_files_busy(ssh))
+		return;
+	if (id == OPEN_FOLDER) {
+		GetWindowTextW(GetDlgItem(dialog, PATH_FIELD), path, 256);
+		if (!path[0])
+			return;
+		GetWindowTextW(GetDlgItem(dialog, PATH_FIELD), current->directory, 256);
+	} else if (id == FILE_LIST || id == DOWNLOAD_FILE) {
+		if (!selected_path(dialog, path, name))
+			return;
+		if (id == FILE_LIST) {
+			SetWindowTextW(GetDlgItem(dialog, PATH_FIELD), path);
+			GetWindowTextW(GetDlgItem(dialog, PATH_FIELD), current->directory, 256);
+		} else {
+			for (p = name; *p && *p != ':' && *p != '*' && *p != '?' && *p != '"' &&
+			     *p != '<' && *p != '>' && *p != '|'; ++p)
+				;
+			if (!*p && p != name && p[-1] != ' ' && p[-1] != '.') {
+				while (local[size])
+					++size;
+				append_text(local, name, &size, MAX_PATH);
+			}
+			if (!ssh_prompt(dialog, L"Download", L"New local file", FALSE, local, MAX_PATH) || !local[0])
+				return;
+			action = SSH_FILES_DOWNLOAD;
+		}
+	} else {
+		if (!ssh_prompt(dialog, L"Upload", L"Local file", FALSE, local, MAX_PATH) || !local[0])
+			return;
+		size = 0;
+		if (!append_text(path, current->directory, &size, 256) ||
+		    (path[size - 1] != '/' && !append_text(path, L"/", &size, 256)))
+			return;
+		if (!ssh_prompt(dialog, L"Upload", L"New remote file", FALSE, path, 256) || !path[0])
+			return;
+		action = SSH_FILES_UPLOAD;
+	}
+	ssh = client_at_window();
+	if (ssh && !ssh_files_start(ssh, action, local, path, GetDlgItem(dialog, FILE_LIST)))
+		SetWindowTextW(GetDlgItem(dialog, STATUS), L"Could not start file operation");
+}
+
+static BOOL CALLBACK file_dialog(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	SshClient *ssh;
+	UINT command;
+
+	(void)lparam;
+	switch (message) {
+	case WM_INITDIALOG:
+		SetWindowTextW(dialog, L"SSH Files");
+		if (!control(dialog, L"EDIT", L".", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, PATH_FIELD, 8, 8, 316, 21) ||
+		    !control(dialog, L"BUTTON", L"Open", WS_TABSTOP | BS_DEFPUSHBUTTON, OPEN_FOLDER, 331, 8, 64, 21) ||
+		    !control(dialog, L"LISTBOX", L"", WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY, FILE_LIST, 8, 34, 388, 104) ||
+		    !control(dialog, L"STATIC", L"Ready", 0, STATUS, 8, 142, 390, 16) ||
+		    !control(dialog, L"BUTTON", L"Download...", WS_TABSTOP, DOWNLOAD_FILE, 8, 163, 92, 21) ||
+		    !control(dialog, L"BUTTON", L"Upload...", WS_TABSTOP, UPLOAD_FILE, 107, 163, 84, 21) ||
+		    !control(dialog, L"BUTTON", L"Close", WS_TABSTOP, IDCANCEL, 324, 163, 71, 21) ||
+		    !SetTimer(dialog, 1, 150, NULL)) {
+			EndDialog(dialog, IDCANCEL);
+			return TRUE;
+		}
+		SendMessageW(GetDlgItem(dialog, PATH_FIELD), EM_LIMITTEXT, 255, 0);
+		operation(dialog, OPEN_FOLDER);
+		return TRUE;
+	case WM_TIMER:
+		ssh = client_at_window();
+		SetWindowTextW(GetDlgItem(dialog, STATUS), ssh ? ssh_files_status(ssh) : L"SSH session closed");
+		EnableWindow(GetDlgItem(dialog, OPEN_FOLDER), ssh && !ssh_files_busy(ssh));
+		EnableWindow(GetDlgItem(dialog, DOWNLOAD_FILE), ssh && !ssh_files_busy(ssh));
+		EnableWindow(GetDlgItem(dialog, UPLOAD_FILE), ssh && !ssh_files_busy(ssh));
+		return TRUE;
+	case WM_COMMAND:
+		command = LOWORD(wparam);
+		if (command == OPEN_FOLDER || command == IDOK || command == DOWNLOAD_FILE ||
+		    command == UPLOAD_FILE || (command == FILE_LIST && HIWORD(wparam) == LBN_DBLCLK)) {
+			operation(dialog, command == IDOK ? OPEN_FOLDER : command);
+			return TRUE;
+		}
+		if (command != IDCANCEL)
+			break;
+		/* fall through */
+	case WM_CLOSE:
+		ssh = client_at_window();
+		if (ssh)
+			ssh_files_cancel(ssh);
+		KillTimer(dialog, 1);
+		EndDialog(dialog, IDCANCEL);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+void files_window(HWND parent, HINSTANCE instance, SshClient **client)
+{
+	DWORD words[8] = {0};
+	DLGTEMPLATE *layout = (DLGTEMPLATE *)words;
+	FileWindow window;
+
+	if (current || !*client)
+		return;
+	layout->style = WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER;
+	layout->cx = 274;
+	layout->cy = 128;
+	window.instance = instance;
+	window.slot = client;
+	window.original = *client;
+	window.directory[0] = '.';
+	window.directory[1] = 0;
+	current = &window;
+	DialogBoxIndirectParamW(instance, layout, parent, file_dialog, 0);
+	current = NULL;
+}
