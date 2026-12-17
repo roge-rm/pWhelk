@@ -13,9 +13,10 @@ import frond_ce as runner
 def check_install(frond, session, work, card):
     emu = runner.CeEmu(frond, session, work)
     dark = runner.ce_dark
-    workspace = lambda im: (im.size == (640, 240) and dark(im, (0, 0, 600, 22)) > 10000
-                            and im.getpixel((113, 140)) < 64 and im.getpixel((112, 140)) > 191)
-    row_box = (115, 70, 290, 87)
+    workspace = lambda im: (im.size == (640, 240) and dark(im, (0, 0, 275, 22)) > 350
+                            and dark(im, (390, 5, 450, 20)) < 60
+                            and im.getpixel((112, 140)) < 64 and im.getpixel((113, 140)) > 191)
+    row_box = (115, 46, 290, 64)
 
     def start():
         emu.tap(22, 228)
@@ -95,7 +96,7 @@ def check_install(frond, session, work, card):
         emu.until(lambda im: dark(im, (0, 55, 640, 180)) > 70000,
                   'terminal from the retained profile', 30)
         emu.shot('cab-terminal.png')
-        emu.tap(25, 36)
+        emu.tap(25, 12)
         emu.keys('c')
         emu.until(workspace, 'workspace after returning from the terminal', 30)
         emu.tap(*runner.CE_X)
