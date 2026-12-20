@@ -2,13 +2,27 @@
 
 pWhelk is a port of [Whelk](https://github.com/roge-rm/Whelk) for the HP 360LX. It runs on Windows CE 2.0 on SH3.
 
-Save a connection and press Enter to open a shell or a serial console. The window uses the same Windows CE menus and lists as pMail. I've tested it in Frond's 360LX so far.
+Save a connection and press Enter to open a shell or a serial console. The window uses the same Windows CE menus and lists as pMail.
 
-![Connection list and command bar in pWhelk](screenshots/connections.png)
+<img src="screenshots/connections.png" alt="Connection list and command bar in pWhelk" width="640">
+
+[Quick start](#quick-start) · [Supported devices](#supported-devices) · [Install](#install) · [Connect](#connect) · [SSH](#ssh) · [Connection tools](#connection-tools) · [Passphrase](#passphrase) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
+
+## Quick start
+
+1. Download the SH3 CAB or portable ZIP from the [PDA downloads page](https://hunke.ws/pda/) or [GitHub Releases](https://github.com/roge-rm/pWhelk/releases/latest).
+2. [Install](#install) it on the palmtop.
+3. [Save a connection](#connect), select it and press Enter. For SSH, [make a seed](#ssh) first.
+
+## Supported devices
+
+| Platform | Device |
+| --- | --- |
+| Windows CE 2.0 (SH3) | HP 360LX |
+
+I've tested it in Frond's 360LX so far.
 
 ## Install
-
-Get the SH3 CAB or portable ZIP from [Releases](https://github.com/roge-rm/pWhelk/releases).
 
 Copy the CAB to the palmtop or its storage card and open it from Explorer. Accept the default installation folder, then launch pWhelk from Start > Programs. For an upgrade, close pWhelk before opening the new CAB.
 
@@ -18,11 +32,9 @@ To run from a card, extract the ZIP on your computer and copy `pWhelk.exe` to th
 
 To remove the CAB installation, choose rmrf pWhelk in Control Panel > Remove Programs. Keep or remove `\pWhelk` separately. It contains your connection settings, saved SSH host keys and identity paths.
 
-## Connections
+## Connect
 
 Choose File > New Connection (Ctrl+N) to save a profile. File > Quick Connect (Ctrl+L) opens a one-off session. Select a saved connection and press Enter or double-tap it.
-
-![File menu in pWhelk](screenshots/file-menu.png)
 
 Connections and settings live in `\pWhelk`. The app keeps two generations of the profile file so it can load the previous one if a write is interrupted.
 
@@ -32,17 +44,19 @@ If you already have a network connection, leave Dial entry blank. To dial from p
 
 The terminal sends keys as you type. Telnet offers VT100 and reports the window size when requested. Set the Enter key's line ending under Options in the saved connection. Shift+Page Up and Shift+Page Down move through scrollback. Drag to select text, then use Edit > Copy or Ctrl+Shift+C. Paste with Ctrl+Shift+V.
 
-![A Telnet session in Frond](screenshots/telnet.png)
-
 ## SSH
-
-![An SSH session in Frond](screenshots/ssh.png)
 
 Create a fresh seed on a trusted computer with `python3 ssh-seed.py` from the portable ZIP, or `python3 tools/ssh-seed.py` from the source checkout. Copy `ssh-seed.bin` to `\pWhelk` on the palmtop, then remove the copy on your transfer media. pWhelk consumes and deletes the seed before starting its first SSH session each time it launches. Keep the seed out of backups and never restore or reuse one. If pWhelk reports that the seed is exhausted, close the app, copy a fresh seed and restart it.
 
 Choose SSH and enter a username in the connection properties, or leave it blank to be prompted. Compare the SHA-256 fingerprint with the server's when pWhelk asks whether to trust a new host key. If the key changes, pWhelk will show both fingerprints and stop before login. Confirm the change separately, then remove the exact host record shown in the dialogue and reconnect to accept the replacement key.
 
-Login supports passwords, keyboard-interactive prompts and passphrase-protected OpenSSH ECDSA P-256 keys. Generate a key with `ssh-keygen -t ecdsa -b 256 -Z aes256-ctr` and set a passphrase. Copy the encrypted key and its corresponding `.pub` file to the palmtop, then enter the private key's path when prompted. After a successful key login, pWhelk remembers the path for that username. Passwords, passphrases and key material are kept out of connection records.
+Login supports passwords, keyboard-interactive prompts and passphrase-protected OpenSSH ECDSA P-256 keys. Generate a key with:
+
+```sh
+ssh-keygen -t ecdsa -b 256 -Z aes256-ctr
+```
+
+Set a passphrase. Copy the encrypted key and its corresponding `.pub` file to the palmtop, then enter the private key's path when prompted. After a successful key login, pWhelk remembers the path for that username. Passwords, passphrases and key material are kept out of connection records.
 
 The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client offers ChaCha20-Poly1305 and AES-CTR with SHA-2 MACs.
 
@@ -56,8 +70,6 @@ The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client
 - **File > Export Connection** writes the selected profile. The file contains its name, group, protocol, host, port and line ending. Usernames, dial entries, keys, passwords, SSH routes and host trust stay on the palmtop. **Import Connection** opens the profile editor for confirmation before saving a new connection.
 - Choose **Serial**, enter the adapter's CE device name such as `COM1:` and set the baud rate. Serial uses 8N1 without hardware or software flow control. The adapter needs a CE 2.0 SH3 driver that exposes a COM port.
 
-![The SFTP file list in Frond](screenshots/sftp.png)
-
 ## Passphrase
 
 Choose File > Passphrase... to protect your saved connections, SSH routes, host keys, identity paths and snippets. Setting or changing a passphrase needs a fresh SSH seed for this launch. You can unlock pWhelk without a seed.
@@ -68,9 +80,21 @@ Back up the whole `\pWhelk` folder with pWhelk closed. Keep seed files out of th
 
 Connection exports, session logs and files you download through SFTP are ordinary files. Keep SSH private key files encrypted with their own passphrases.
 
-## Build
+## Screenshots
+
+| File menu | A Telnet session in Frond |
+| --- | --- |
+| <img src="screenshots/file-menu.png" alt="File menu in pWhelk" width="640"> | <img src="screenshots/telnet.png" alt="A Telnet session in Frond" width="640"> |
+
+| An SSH session in Frond | The SFTP file list in Frond |
+| --- | --- |
+| <img src="screenshots/ssh.png" alt="An SSH session in Frond" width="640"> | <img src="screenshots/sftp.png" alt="The SFTP file list in Frond" width="640"> |
+
+## Build from source
 
 On Linux, install Wine with 32-bit support, GNU Make, GCC, Python 3, curl and 7-Zip. Set up the WCE200 SH3 compiler and H/PC 2000 SDK once.
+
+### Build the reader
 
 ```sh
 heavy build make ce-toolchain
@@ -81,9 +105,17 @@ If your machine doesn't have `heavy`, run the commands from `make` onward. The s
 
 The build produces `build/ce/pWhelk.exe`. Copy it to the palmtop or its storage card and open it from Explorer.
 
-Run `heavy build make packages` for the CAB and portable ZIP in `build/ce`. The CAB uses CabWiz from the H/PC 2000 SDK.
-
 The linker enters at `WinMain` in `ce/pwhelk.c`. The build downloads the pinned libssh2 and Mbed TLS source archives and verifies their SHA-256 hashes. It builds the CE runtime and both libraries from source. The import libraries use the HP 360LX ROM ordinals in `ce/coredll.def`, `ce/winsock.def` and `ce/commctrl.def`.
+
+### Make the CAB and ZIP
+
+```sh
+heavy build make packages
+```
+
+This makes the CAB and portable ZIP in `build/ce`. The CAB uses CabWiz from the H/PC 2000 SDK.
+
+### Check and test
 
 Run the PE header and import checks with `heavy build make check-ce`. The focused host targets are `test-telnet`, `test-profiles`, `test-terminal`, `test-advanced-tools` and `test-vault-crypto`.
 
