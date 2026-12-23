@@ -6,7 +6,8 @@ enum { PATH_FIELD = 700, FILE_LIST, STATUS, OPEN_FOLDER, DOWNLOAD_FILE, UPLOAD_F
 typedef struct {
 	HINSTANCE instance;
 	SshClient **slot, *original;
-	WCHAR directory[256];
+	/* The folder listed, and the one being opened if any. */
+	WCHAR directory[256], opening[256];
 } FileWindow;
 
 static FileWindow *current;
@@ -46,6 +47,22 @@ static BOOL selected_path(HWND dialog, WCHAR *path, WCHAR *name)
 		append_text(path, name, &size, 256);
 }
 
+/* Moves to the folder that was being opened if it could be read. */
+static void finish_opening(HWND dialog, SshClient *ssh)
+{
+	int size = 0;
+
+	if (!current->opening[0] || (ssh && ssh_files_busy(ssh)))
+		return;
+	if (ssh && ssh_files_opened(ssh)) {
+		append_text(current->directory, current->opening, &size, 256);
+		/* Leave a path that's being typed alone. */
+		if (!SendMessageW(GetDlgItem(dialog, PATH_FIELD), EM_GETMODIFY, 0, 0))
+			SetWindowTextW(GetDlgItem(dialog, PATH_FIELD), current->directory);
+	}
+	current->opening[0] = 0;
+}
+
 static void operation(HWND dialog, int id)
 {
 	SshClient *ssh = client_at_window();
@@ -56,18 +73,15 @@ static void operation(HWND dialog, int id)
 
 	if (!ssh || ssh_files_busy(ssh))
 		return;
+	finish_opening(dialog, ssh);
 	if (id == OPEN_FOLDER) {
 		GetWindowTextW(GetDlgItem(dialog, PATH_FIELD), path, 256);
 		if (!path[0])
 			return;
-		GetWindowTextW(GetDlgItem(dialog, PATH_FIELD), current->directory, 256);
 	} else if (id == FILE_LIST || id == DOWNLOAD_FILE) {
 		if (!selected_path(dialog, path, name))
 			return;
-		if (id == FILE_LIST) {
-			SetWindowTextW(GetDlgItem(dialog, PATH_FIELD), path);
-			GetWindowTextW(GetDlgItem(dialog, PATH_FIELD), current->directory, 256);
-		} else {
+		if (id == DOWNLOAD_FILE) {
 			for (p = name; *p && *p != ':' && *p != '*' && *p != '?' && *p != '"' &&
 			     *p != '<' && *p != '>' && *p != '|'; ++p)
 				;
@@ -92,8 +106,15 @@ static void operation(HWND dialog, int id)
 		action = SSH_FILES_UPLOAD;
 	}
 	ssh = client_at_window();
-	if (ssh && !ssh_files_start(ssh, action, local, path, GetDlgItem(dialog, FILE_LIST)))
+	if (!ssh)
+		return;
+	if (!ssh_files_start(ssh, action, local, path, GetDlgItem(dialog, FILE_LIST)))
 		SetWindowTextW(GetDlgItem(dialog, STATUS), L"Could not start file operation");
+	else if (action == SSH_FILES_BROWSE) {
+		size = 0;
+		append_text(current->opening, path, &size, 256);
+		SendMessageW(GetDlgItem(dialog, PATH_FIELD), EM_SETMODIFY, FALSE, 0);
+	}
 }
 
 static BOOL CALLBACK file_dialog(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
@@ -121,6 +142,7 @@ static BOOL CALLBACK file_dialog(HWND dialog, UINT message, WPARAM wparam, LPARA
 		return TRUE;
 	case WM_TIMER:
 		ssh = client_at_window();
+		finish_opening(dialog, ssh);
 		SetWindowTextW(GetDlgItem(dialog, STATUS), ssh ? ssh_files_status(ssh) : L"SSH session closed");
 		EnableWindow(GetDlgItem(dialog, OPEN_FOLDER), ssh && !ssh_files_busy(ssh));
 		EnableWindow(GetDlgItem(dialog, DOWNLOAD_FILE), ssh && !ssh_files_busy(ssh));
@@ -163,6 +185,7 @@ void files_window(HWND parent, HINSTANCE instance, SshClient **client)
 	window.original = *client;
 	window.directory[0] = '.';
 	window.directory[1] = 0;
+	window.opening[0] = 0;
 	current = &window;
 	DialogBoxIndirectParamW(instance, layout, parent, file_dialog, 0);
 	current = NULL;

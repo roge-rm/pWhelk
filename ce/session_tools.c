@@ -58,6 +58,92 @@ int snippet_expand(const unsigned short *pattern, unsigned short *out, int capac
 	return used;
 }
 
+int session_utf8(unsigned short *high, unsigned short unit, unsigned char *bytes)
+{
+	unsigned long value;
+	int count = 0;
+
+	if (*high && unit >= 0xdc00 && unit <= 0xdfff) {
+		value = 0x10000UL + ((unsigned long)(*high - 0xd800) << 10) + (unit - 0xdc00);
+		*high = 0;
+		bytes[0] = (unsigned char)(0xf0 | (value >> 18));
+		bytes[1] = (unsigned char)(0x80 | ((value >> 12) & 0x3f));
+		bytes[2] = (unsigned char)(0x80 | ((value >> 6) & 0x3f));
+		bytes[3] = (unsigned char)(0x80 | (value & 0x3f));
+		return 4;
+	}
+	if (*high) {
+		*high = 0;
+		count = term_utf8(0xfffd, bytes);
+	}
+	if (unit >= 0xd800 && unit <= 0xdbff)
+		*high = unit;
+	else if (unit)
+		count += term_utf8(unit, bytes + count);
+	return count;
+}
+
+static int paste_add(unsigned char *out, int used, const unsigned char *bytes, int count)
+{
+	int index;
+
+	for (index = 0; out && index < count; ++index)
+		out[used + index] = bytes[index];
+	return used + count;
+}
+
+int paste_encode(const unsigned short *text, int length, const unsigned char *eol,
+                 int eol_length, int bracketed, unsigned char *out, int *multiline)
+{
+	static const unsigned char start[] = "\033[200~", end[] = "\033[201~";
+	unsigned char bytes[6];
+	unsigned short unit, high = 0;
+	int index, used = 0, empty;
+
+	*multiline = 0;
+	if (bracketed)
+		used = paste_add(out, used, start, 6);
+	empty = used;
+	for (index = 0; index < length; ++index) {
+		unit = text[index];
+		if (unit == '\r' || unit == '\n') {
+			used = paste_add(out, used, bytes, session_utf8(&high, 0, bytes));
+			used = paste_add(out, used, eol, eol_length);
+			*multiline = 1;
+			if (unit == '\r' && index + 1 < length && text[index + 1] == '\n')
+				++index;
+		} else if ((unit >= 32 || unit == '\t') && (unit < 127 || unit > 159)) {
+			/* Dropping ESC and C1 controls also removes an embedded end marker. */
+			used = paste_add(out, used, bytes, session_utf8(&high, unit, bytes));
+		}
+	}
+	used = paste_add(out, used, bytes, session_utf8(&high, 0, bytes));
+	if (used == empty)
+		return 0;
+	if (bracketed)
+		used = paste_add(out, used, end, 6);
+	return used;
+}
+
+int paste_chunk(const unsigned char *bytes, int length, int limit)
+{
+	int size = limit, index;
+
+	if (length <= limit)
+		return length;
+	/* Keep UTF-8 sequences, CR LF and the paste markers whole. */
+	while (size > 1 && (bytes[size] & 0xc0) == 0x80)
+		--size;
+	if (size > 1 && bytes[size - 1] == '\r' && bytes[size] == '\n')
+		--size;
+	for (index = size - 1; index > 0 && index > size - 6; --index)
+		if (bytes[index] == 27) {
+			size = index;
+			break;
+		}
+	return size;
+}
+
 static unsigned short folded(unsigned short value)
 {
 	return value >= 'A' && value <= 'Z' ? value + ('a' - 'A') : value;

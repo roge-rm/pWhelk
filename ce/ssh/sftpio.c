@@ -2,6 +2,7 @@
 #include <winsock.h>
 #include "ssh-api.h"
 #include "files.h"
+#include "dialog.h"
 
 #define REMOTE_PATH 768
 #define TRANSFER_BUFFER 4096
@@ -20,7 +21,7 @@ struct Files {
 	LPCWSTR status;
 	int operation, stage, offset, length, listed, remote_size;
 	DWORD activity;
-	BOOL cancel, failed, remove_local, remove_remote;
+	BOOL cancel, failed, opened, remove_local, remove_remote;
 	WCHAR local_path[MAX_PATH];
 	char remote_path[REMOTE_PATH];
 	unsigned char buffer[TRANSFER_BUFFER];
@@ -55,8 +56,8 @@ Files *files_start(Files *files, int operation, LPCWSTR local, const char *remot
 	files->stage = files->sftp ? FILE_OPEN : FILE_INIT;
 	files->list = list;
 	files->status = L"Opening file channel";
-	files->activity = GetTickCount();
-	files->cancel = files->failed = files->remove_local = files->remove_remote = FALSE;
+	files->activity = network_ticks();
+	files->cancel = files->failed = files->opened = files->remove_local = files->remove_remote = FALSE;
 	files->listed = files->offset = files->length = 0;
 	files->local = INVALID_HANDLE_VALUE;
 	files->remote_size = path_length;
@@ -65,8 +66,6 @@ Files *files_start(Files *files, int operation, LPCWSTR local, const char *remot
 	for (i = 0; i + 1 < MAX_PATH && local && local[i]; ++i)
 		files->local_path[i] = local[i];
 	files->local_path[i] = 0;
-	if (operation == SSH_FILES_BROWSE)
-		SendMessageW(list, LB_RESETCONTENT, 0, 0);
 	if (operation == SSH_FILES_DOWNLOAD)
 		files->local = CreateFileW(local, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
 	else if (operation == SSH_FILES_UPLOAD)
@@ -114,6 +113,23 @@ static void failed(Files *files, LPCWSTR status)
 	files->failed = TRUE;
 	files->status = status;
 	files->stage = files->handle ? FILE_CLOSE : FILE_FINISH;
+}
+
+BOOL files_wait(Files *files)
+{
+	if (files->stage != FILE_INIT)
+		return FALSE;
+	files->activity = network_ticks();
+	if (files->cancel)
+		failed(files, L"File operation cancelled");
+	else
+		files->status = L"Waiting for a forward to connect";
+	return TRUE;
+}
+
+BOOL files_opened(Files *files)
+{
+	return files && files->opened;
 }
 
 static int decode_name(const unsigned char *bytes, int length, WCHAR *name)
@@ -187,17 +203,18 @@ int files_pump(Files *files, LIBSSH2_SESSION *session)
 	int result;
 	DWORD bytes;
 
-	if (files->stage != FILE_IDLE && GetTickCount() - files->activity > FILE_TIMEOUT)
+	if (files->stage != FILE_IDLE && network_ticks() - files->activity > FILE_TIMEOUT)
 		return -1;
 	switch (files->stage) {
 	case FILE_INIT:
+		files->status = L"Opening file channel";
 		files->sftp = libssh2_sftp_init(session);
 		if (!files->sftp) {
 			if (libssh2_session_last_errno(session) != SSH_AGAIN)
 				failed(files, L"Server did not open SFTP");
 			return 0;
 		}
-		files->activity = GetTickCount();
+		files->activity = network_ticks();
 		files->stage = FILE_OPEN;
 		break;
 	case FILE_OPEN:
@@ -209,7 +226,7 @@ int files_pump(Files *files, LIBSSH2_SESSION *session)
 				failed(files, L"Could not open remote path");
 			return 0;
 		}
-		files->activity = GetTickCount();
+		files->activity = network_ticks();
 		files->remove_remote = files->operation == SSH_FILES_UPLOAD;
 		files->status = files->operation == SSH_FILES_BROWSE ? L"Reading folder" : L"Transferring file";
 		files->stage = FILE_TRANSFER;
@@ -217,6 +234,12 @@ int files_pump(Files *files, LIBSSH2_SESSION *session)
 	case FILE_TRANSFER:
 		if (files->operation == SSH_FILES_BROWSE) {
 			result = libssh2_sftp_readdir_ex(files->handle, (char *)files->buffer, 256, NULL, 0, NULL);
+			/* The old listing stays until the new folder can be read. */
+			if (result >= 0 && !files->opened) {
+				files->opened = TRUE;
+				if (files->list)
+					SendMessageW(files->list, LB_RESETCONTENT, 0, 0);
+			}
 			if (result > 0) {
 				browse(files, result);
 				if (files->listed == FILE_LIST_LIMIT) {
@@ -252,7 +275,7 @@ int files_pump(Files *files, LIBSSH2_SESSION *session)
 				result = SSH_AGAIN;
 		}
 		if (result != SSH_AGAIN) {
-			files->activity = GetTickCount();
+			files->activity = network_ticks();
 			if (files->cancel)
 				failed(files, L"File operation cancelled");
 			else if (result < 0)
@@ -265,7 +288,7 @@ int files_pump(Files *files, LIBSSH2_SESSION *session)
 		result = libssh2_sftp_close_handle(files->handle);
 		if (result == SSH_AGAIN)
 			return 0;
-		files->activity = GetTickCount();
+		files->activity = network_ticks();
 		files->handle = NULL;
 		if (result < 0) {
 			files->failed = TRUE;

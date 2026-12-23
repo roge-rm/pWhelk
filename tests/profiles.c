@@ -21,6 +21,43 @@ static void test_round_trip(void)
 	assert(loaded.view == VIEW_RECENT);
 }
 
+static void test_baud(void)
+{
+	assert(profile_baud_port(115200UL) == PORT_115200 && profile_baud(PORT_115200) == 115200UL);
+	assert(profile_baud_port(9600) == 9600 && profile_baud(9600) == 9600);
+	assert(profile_baud_port(57600UL) == 57600U && profile_baud(57600U) == 57600UL);
+	assert(profile_baud(11520) == 11520);
+	assert(!profile_baud_port(0) && !profile_baud_port(PORT_115200));
+	assert(!profile_baud_port(65536UL) && !profile_baud_port(230400UL));
+}
+
+static Profiles slots[2];
+
+static void test_slots(const Profiles *good)
+{
+	int found[2], bad[2];
+
+	found[0] = found[1] = 0;
+	assert(profiles_slots(slots, found, bad) == -1 && !bad[0] && !bad[1]);
+	found[0] = found[1] = -1;
+	assert(profiles_slots(slots, found, bad) == -1 && bad[0] && bad[1]);
+	slots[0] = *good;
+	found[0] = 1;
+	found[1] = 0;
+	assert(profiles_slots(slots, found, bad) == 0 && !bad[0] && !bad[1]);
+	found[1] = -1;
+	assert(profiles_slots(slots, found, bad) == 0 && !bad[0] && bad[1]);
+	slots[1] = *good;
+	++slots[1].generation;
+	profiles_seal(&slots[1]);
+	found[1] = 1;
+	assert(profiles_slots(slots, found, bad) == 1 && !bad[0] && !bad[1]);
+	/* A record that fails its check is bad even beside an empty slot. */
+	++slots[1].checksum;
+	found[0] = 0;
+	assert(profiles_slots(slots, found, bad) == -1 && !bad[0] && bad[1]);
+}
+
 int main(void)
 {
 	profiles_defaults(&original);
@@ -64,5 +101,7 @@ int main(void)
 	current.generation = 65535;
 	profiles_seal(&current);
 	assert(profiles_choose(&current, &original) == 1);
+	test_slots(&original);
+	test_baud();
 	return 0;
 }

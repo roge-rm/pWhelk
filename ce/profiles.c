@@ -13,6 +13,18 @@ static unsigned short checksum(const Profiles *data)
 	return (unsigned short)((hash >> 16) ^ hash);
 }
 
+unsigned long profile_baud(unsigned short port)
+{
+	return port == PORT_115200 ? 115200UL : port;
+}
+
+unsigned short profile_baud_port(unsigned long baud)
+{
+	if (baud == 115200UL)
+		return PORT_115200;
+	return baud == PORT_115200 || baud > 65535UL ? 0 : (unsigned short)baud;
+}
+
 void profiles_defaults(Profiles *data)
 {
 	unsigned char *bytes = (unsigned char *)data;
@@ -71,6 +83,19 @@ int profiles_choose(const Profiles *first, const Profiles *second)
 		return 0;
 	delta = (unsigned short)(second->generation - first->generation);
 	return delta && delta < 32768;
+}
+
+int profiles_slots(const Profiles slots[2], const int found[2], int bad[2])
+{
+	int i, good[2];
+
+	for (i = 0; i < 2; ++i) {
+		good[i] = found[i] > 0 && profiles_valid(&slots[i]);
+		bad[i] = found[i] && !good[i];
+	}
+	if (good[0] && good[1])
+		return profiles_choose(&slots[0], &slots[1]);
+	return good[0] ? 0 : good[1] ? 1 : -1;
 }
 
 void profiles_recent(Profiles *data, unsigned index)

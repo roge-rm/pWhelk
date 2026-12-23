@@ -65,7 +65,15 @@ int remote_acquire(HWND window, LPCWSTR entry, DWORD *error)
 	unsigned index;
 
 	*error = 0;
-	if (clients) {
+	/* Sessions still holding a dropped link keep their counts on the next one. */
+	if (clients && connection && remote_check(error) == REMOTE_DOWN) {
+		if (owned)
+			stop_owned();
+		connection = NULL;
+		owned = FALSE;
+	}
+	*error = 0;
+	if (connection) {
 		if (*entry && lstrcmpiW(entry_name, entry)) {
 			*error = ERROR_PORT_ALREADY_OPEN;
 			return REMOTE_DOWN;

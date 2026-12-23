@@ -28,6 +28,7 @@ int main(void)
 {
 	unsigned char keys[8];
 	int index;
+	unsigned long added;
 
 	term_reset(&first, 8, 3);
 	term_reset(&second, 5, 2);
@@ -85,5 +86,42 @@ int main(void)
 	assert(glyph(&second, 0, 0) == '1' && glyph(&second, 1, 0) == '3');
 	assert(glyph(&second, 2, 0) == ' ' && glyph(&second, 3, 0) == '4');
 	assert(!second.history_count);
+
+	/* ncurses vt100: G1 is line drawing, used only between SO and SI. */
+	term_reset(&first, 8, 2);
+	feed(&first, "\033(B\033)0q\016q\017q");
+	assert(glyph(&first, 0, 0) == 'q' && glyph(&first, 0, 1) == 0x2500 && glyph(&first, 0, 2) == 'q');
+	feed(&first, "\016\0337\017\033)B\0338q");
+	assert(first.shift == 1 && first.g1 && glyph(&first, 0, 3) == 0x2500);
+	feed(&first, "\033[H\033(0\017q");
+	assert(glyph(&first, 0, 0) == 0x2500);
+	feed(&first, "\016\0337");
+	term_reconnect(&first);
+	assert(!first.g0 && !first.g1 && !first.shift);
+	feed(&first, "\0338");
+	assert(!first.g0 && !first.g1 && !first.shift);
+
+	/* Mode changes keep a pending wrap. */
+	term_reset(&first, 4, 2);
+	feed(&first, "abcd\033[?25l\033[?25h\033[4le");
+	assert(glyph(&first, 0, 3) == 'd' && glyph(&first, 1, 0) == 'e');
+
+	feed(&first, "\033[?2004h");
+	assert(first.bracketed);
+	feed(&first, "\033[?2004l");
+	assert(!first.bracketed);
+	feed(&first, "\033[?2004h");
+	term_reconnect(&first);
+	assert(!first.bracketed);
+	feed(&first, "\033[?2004h\033c");
+	assert(!first.bracketed);
+
+	/* The count of added lines keeps going once history is full. */
+	term_reset(&first, 4, 1);
+	for (index = 0; index < TERM_HISTORY + 5; ++index)
+		feed(&first, "\r\n");
+	added = first.history_added;
+	feed(&first, "\r\n\r\n");
+	assert(first.history_count == TERM_HISTORY && first.history_added - added == 2);
 	return 0;
 }

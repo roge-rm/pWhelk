@@ -7,12 +7,19 @@
 #include "ssh-api.h"
 #include "forward.h"
 #include "files.h"
+#include "keyfile.h"
 #include "include/errno.h"
 
 #define KEY_PATH 240
 #define KEY_LIMIT 16384
 #define SECRET_LIMIT 128
+/* A server's own prompt, after the host name. */
+#define PROMPT_LIMIT 115
+#define LABEL_LIMIT (PROFILE_HOST + PROMPT_LIMIT + 16)
 #define AUTH_TIMEOUT 90000UL
+/* Seconds, in effect never. An open libssh2 gave up on could be answered later
+ * and be taken for the next one, so only the timeouts in this app apply. */
+#define LIBSSH2_READ_WAIT 0x3fffffffL
 #define SSH_WINDOW 65536
 #define SSH_PACKET 16384
 
@@ -188,6 +195,22 @@ static void fingerprint(WCHAR *display, const unsigned char *hash)
 	*display = 0;
 }
 
+static int question(SshClient *client, LPCWSTR text, LPCWSTR title, UINT style)
+{
+	int answer;
+
+	network_pause();
+	answer = MessageBoxW(client->window, text, title, style);
+	network_resume();
+	return answer;
+}
+
+/* Puts the host that's asking on the line above a question. */
+static void host_label(SshClient *client, WCHAR *label, LPCWSTR text)
+{
+	wsprintfW(label, L"%s: %s\r\n%s", client->gateway_only ? L"Jump host" : L"Host", client->host, text);
+}
+
 static BOOL check_host_key(SshClient *client, LPCWSTR *status)
 {
 	const unsigned char *hash = (const unsigned char *)libssh2_hostkey_hash(client->session, HASH_SHA256);
@@ -228,13 +251,13 @@ static BOOL check_host_key(SshClient *client, LPCWSTR *status)
 			L"Check the new key separately before removing\r\n%s",
 			client->host, client->port, old_fp, new_fp,
 			vault_storage_path(path, stored, MAX_PATH) ? stored : path);
-		MessageBoxW(client->window, message, L"SSH Host Key Changed", MB_OK | MB_ICONEXCLAMATION);
+		question(client, message, L"SSH Host Key Changed", MB_OK | MB_ICONEXCLAMATION);
 		*status = L"SSH host key changed";
 		return FALSE;
 	}
 	wsprintfW(message, L"Trust the host key for %s:%u?\r\n\r\nSHA256:%s\r\n\r\n"
 		L"Compare the fingerprint before choosing Yes.", client->host, client->port, new_fp);
-	answer = MessageBoxW(client->window, message, L"SSH Host Key", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION);
+	answer = question(client, message, L"SSH Host Key", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION);
 	if (answer != IDYES) {
 		*status = L"SSH host key was declined";
 		return FALSE;
@@ -246,14 +269,15 @@ static BOOL check_host_key(SshClient *client, LPCWSTR *status)
 	return TRUE;
 }
 
-static BOOL secret_prompt(SshClient *client, LPCWSTR title, LPCWSTR question, BOOL secret,
+static BOOL secret_prompt(SshClient *client, LPCWSTR title, LPCWSTR request, BOOL secret,
                           char *out, int capacity)
 {
-	WCHAR text[SECRET_LIMIT];
+	WCHAR text[SECRET_LIMIT], label[LABEL_LIMIT];
 	BOOL ok;
 
 	text[0] = 0;
-	ok = ssh_prompt(client->window, title, question, secret, text, SECRET_LIMIT);
+	host_label(client, label, request);
+	ok = ssh_prompt(client->window, title, label, secret, text, SECRET_LIMIT);
 	if (ok)
 		ok = utf8(text, out, capacity) >= 0;
 	SecureZeroMemory(text, sizeof text);
@@ -265,7 +289,7 @@ static void interactive(const char *name, int name_length, const char *instructi
                         SshResponse *responses, void **abstract)
 {
 	SshClient *client = (SshClient *)*abstract;
-	WCHAR label[115];
+	WCHAR label[PROMPT_LIMIT];
 	char code[3 * SECRET_LIMIT];
 	int index, byte, length;
 
@@ -322,33 +346,27 @@ static BOOL identity_path(SshClient *client, WCHAR *path)
 	return record_path(path, L"\\pWhelk\\identity-", client->user, strlen(client->user));
 }
 
-static BOOL encrypted_key(SshClient *client)
+/* Returns the bcrypt rounds, or 0 if it isn't an encrypted key this app takes. */
+static unsigned long encrypted_key(SshClient *client)
 {
 	static const char banner[] = "-----BEGIN OPENSSH PRIVATE KEY-----";
-	static const char encoding[] = "openssh-key-v1";
-	static const char cipher[] = "aes256-ctr";
 	const char *first, *last;
 	char *decoded = NULL;
 	unsigned int count = 0;
-	BOOL valid = FALSE;
+	unsigned long rounds = 0;
 
 	if (client->private_size <= sizeof banner || memcmp(client->private_key, banner, sizeof banner - 1))
-		return FALSE;
+		return 0;
 	first = client->private_key + sizeof banner - 1;
 	while (*first == '\r' || *first == '\n')
 		++first;
 	for (last = first; *last && *last != '-'; ++last)
 		;
-	if (!libssh2_base64_decode(client->session, &decoded, &count, first, last - first)) {
-		const unsigned char *data = (const unsigned char *)decoded;
-		unsigned int i = sizeof encoding;
-		if (count > i + 4 + sizeof cipher - 1 && !memcmp(data, encoding, sizeof encoding) &&
-		    !data[i] && !data[i + 1] && !data[i + 2] && data[i + 3] == sizeof cipher - 1 &&
-		    !memcmp(data + i + 4, cipher, sizeof cipher - 1))
-			valid = TRUE;
-	}
+	if (libssh2_base64_decode(client->session, &decoded, &count, first, last - first) ||
+	    !keyfile_rounds((const unsigned char *)decoded, count, &rounds))
+		rounds = 0;
 	release(decoded, NULL);
-	return valid;
+	return rounds;
 }
 
 static char *read_key(LPCWSTR path, unsigned int *length)
@@ -368,8 +386,9 @@ static char *read_key(LPCWSTR path, unsigned int *length)
 
 static BOOL load_identity(SshClient *client, LPCWSTR *status)
 {
-	WCHAR path[96], *end;
+	WCHAR path[96], label[LABEL_LIMIT], *end;
 	DWORD count;
+	unsigned long rounds;
 	BOOL okay;
 
 	client->key_path[0] = 0;
@@ -378,15 +397,21 @@ static BOOL load_identity(SshClient *client, LPCWSTR *status)
 	     count < 2 || (count & 1) || client->key_path[count / 2 - 1] != 0))
 		client->key_path[0] = 0;
 
-	okay = ssh_prompt(client->window, L"SSH Identity", L"Path to encrypted ECDSA key",
+	host_label(client, label, L"Path to encrypted ECDSA key");
+	okay = ssh_prompt(client->window, L"SSH Identity", label,
 	                  FALSE, client->key_path, KEY_PATH);
 	if (!okay || !client->key_path[0]) {
 		*status = L"SSH login cancelled";
 		return FALSE;
 	}
 	client->private_key = read_key(client->key_path, &client->private_size);
-	if (!client->private_key || !encrypted_key(client)) {
+	rounds = client->private_key ? encrypted_key(client) : 0;
+	if (!rounds) {
 		*status = L"Use an encrypted OpenSSH AES-256-CTR key";
+		return FALSE;
+	}
+	if (rounds > KEY_ROUNDS_LIMIT) {
+		*status = L"Key has too many rounds. Lower them with ssh-keygen -p -a 24";
 		return FALSE;
 	}
 	for (end = client->key_path; *end; ++end)
@@ -411,7 +436,7 @@ static BOOL select_method(SshClient *client, const char *list, LPCWSTR *status)
 {
 	int choices[3], count = 0;
 	BOOL has_saved = FALSE;
-	WCHAR path[96];
+	WCHAR path[96], label[LABEL_LIMIT];
 	DWORD read;
 
 	if (identity_path(client, path))
@@ -430,8 +455,10 @@ static BOOL select_method(SshClient *client, const char *list, LPCWSTR *status)
 	}
 	if (count == 1)
 		client->auth = choices[0];
-	else
-		client->auth = ssh_method(client->window, choices, count);
+	else {
+		host_label(client, label, L"Authentication method");
+		client->auth = ssh_method(client->window, label, choices, count);
+	}
 	if (client->auth < 0) {
 		*status = L"SSH login cancelled";
 		return FALSE;
@@ -526,7 +553,7 @@ static SshClient *start_client(HWND window, SOCKET connection, LPCWSTR host, uns
 	client->gateway_only = gateway;
 	copy_text(client->host, host, PROFILE_HOST);
 	copy_text(client->username, user, PROFILE_USER);
-	client->started = GetTickCount();
+	client->started = network_ticks();
 	client->session = libssh2_session_init_ex(allocate, release, resize, client);
 	if (!client->session || libssh2_session_method_pref(client->session, METHOD_KEX, "ecdh-sha2-nistp256") ||
 	    libssh2_session_method_pref(client->session, METHOD_HOSTKEY, "ecdsa-sha2-nistp256,rsa-sha2-256,rsa-sha2-512") ||
@@ -539,6 +566,7 @@ static SshClient *start_client(HWND window, SOCKET connection, LPCWSTR host, uns
 		return NULL;
 	}
 	libssh2_session_set_blocking(client->session, 0);
+	libssh2_session_set_read_timeout(client->session, LIBSSH2_READ_WAIT);
 	libssh2_session_callback_set2(client->session, SSH_CALLBACK_RECV,
 		(SshCallback *)(parent ? routed_read : socket_read));
 	if (parent)
@@ -653,6 +681,7 @@ static int authenticate(SshClient *client)
 {
 	WCHAR path[96], *end;
 	int result;
+	BOOL saved;
 	unsigned int length = strlen(client->user);
 
 	switch (client->auth) {
@@ -661,8 +690,11 @@ static int authenticate(SshClient *client)
 			client->secret, strlen(client->secret), NULL);
 		break;
 	case AUTH_KEY:
+		/* Unlocking the key can take most of a minute, with every session held up. */
+		network_pause();
 		result = libssh2_userauth_publickey_frommemory(client->session, client->user, length,
 			client->public_key, client->public_size, client->private_key, client->private_size, client->secret);
+		network_resume();
 		break;
 	default:
 		result = libssh2_userauth_keyboard_interactive_ex(client->session, client->user, length, interactive);
@@ -673,28 +705,38 @@ static int authenticate(SshClient *client)
 		release(client->public_key, NULL);
 		client->private_key = client->public_key = NULL;
 	}
-	if (!result && client->auth == AUTH_KEY && identity_path(client, path)) {
+	if (!result && client->auth == AUTH_KEY) {
 		for (end = client->key_path; *end; ++end)
 			;
-		vault_write(path, client->key_path, (end - client->key_path + 1) * sizeof(WCHAR), CREATE_ALWAYS);
+		saved = identity_path(client, path) &&
+			vault_write(path, client->key_path, (end - client->key_path + 1) * sizeof(WCHAR), CREATE_ALWAYS);
+		if (!saved)
+			question(client, L"Signed in, but could not save the key path.", L"SSH Identity",
+				MB_OK | MB_ICONEXCLAMATION);
 	}
 	return result;
 }
 
 static BOOL prompt_user(SshClient *client)
 {
+	WCHAR label[LABEL_LIMIT];
 	BOOL okay = TRUE;
-	if (!client->username[0])
-		okay = ssh_prompt(client->window, L"SSH Login", L"Username", FALSE, client->username, PROFILE_USER);
+
+	if (!client->username[0]) {
+		host_label(client, label, L"Username");
+		okay = ssh_prompt(client->window, L"SSH Login", label, FALSE, client->username, PROFILE_USER);
+	}
 	return okay && utf8(client->username, client->user, sizeof client->user) > 0;
 }
 
 int ssh_advance(SshClient *client, int columns, int rows, LPCWSTR *status)
 {
+	/* VERASE is ^H, as Backspace sends it. */
+	static const char modes[] = {3, 0, 0, 0, 8, 0};
 	int result;
 	const char *methods;
 
-	if (GetTickCount() - client->started >= AUTH_TIMEOUT) {
+	if (network_ticks() - client->started >= AUTH_TIMEOUT) {
 		*status = L"SSH login timed out";
 		return -1;
 	}
@@ -714,7 +756,7 @@ int ssh_advance(SshClient *client, int columns, int rows, LPCWSTR *status)
 			return -1;
 		}
 		client->phase = PHASE_METHODS;
-		client->started = GetTickCount();
+		client->started = network_ticks();
 		*status = L"Starting SSH login";
 		return 0;
 	case PHASE_METHODS:
@@ -732,7 +774,7 @@ int ssh_advance(SshClient *client, int columns, int rows, LPCWSTR *status)
 		if (!select_method(client, methods, status))
 			return -1;
 		client->phase = PHASE_AUTH;
-		client->started = GetTickCount();
+		client->started = network_ticks();
 		return 0;
 	case PHASE_AUTH:
 		result = authenticate(client);
@@ -763,7 +805,7 @@ int ssh_advance(SshClient *client, int columns, int rows, LPCWSTR *status)
 		client->phase = PHASE_PTY;
 		return 0;
 	case PHASE_PTY:
-		result = libssh2_channel_request_pty_ex(client->channel, "vt100", 5, NULL, 0,
+		result = libssh2_channel_request_pty_ex(client->channel, "vt100", 5, modes, sizeof modes,
 			client->requested_columns, client->requested_rows, 0, 0);
 		if (result == SSH_AGAIN)
 			return 0;
@@ -886,6 +928,11 @@ BOOL ssh_files_busy(SshClient *client)
 	return files_busy(client->files);
 }
 
+BOOL ssh_files_opened(SshClient *client)
+{
+	return files_opened(client->files);
+}
+
 LPCWSTR ssh_files_status(SshClient *client)
 {
 	return files_status(client->files);
@@ -899,7 +946,8 @@ int ssh_pump(SshClient *client, unsigned char *input, int capacity,
 	int result;
 
 	*written = 0;
-	if (files_busy(client->files) && !client->forward_held && previously == RETRY_NONE) {
+	if (files_busy(client->files) && !client->forward_held && previously == RETRY_NONE &&
+	    !(forward_opening(client->forward) && files_wait(client->files))) {
 		if (files_pump(client->files, client->session) < 0) {
 			*error = L"SFTP timed out";
 			return -1;
@@ -908,10 +956,6 @@ int ssh_pump(SshClient *client, unsigned char *input, int capacity,
 	}
 	if (client->forward && (client->forward_held || previously == RETRY_NONE)) {
 		result = forward_pump(client->forward, client->session, &client->forward_held);
-		if (result == -2) {
-			*error = L"SSH forwarding request timed out";
-			return -1;
-		}
 		if (result) {
 			client->forward_note = forward_status(client->forward);
 			forward_destroy(client->forward);

@@ -444,6 +444,9 @@ vsnprintf(char *s, size_t n, const char *fmt, va_list ap)
 				v /= base;
 			} while (v != 0);
 			len = (int)(num + sizeof num - p);
+			if (prec > (int)sizeof num) {
+				prec = (int)sizeof num;
+			}
 			while (prec > len) {
 				*--p = '0';
 				len++;

@@ -124,7 +124,7 @@ $(OUT)/ssh-runtime.obj: ce/ssh/runtime.c Makefile | $(OUT)
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /D_CRTIMP= $(CE_DEFINES) \
 		/I"$(CE_INCLUDE)" /Fo"$(call win,$@)" "$(call win,$<)"
 
-$(OUT)/ssh-client.obj $(OUT)/ssh-dialog.obj $(OUT)/ssh-bridge.obj $(OUT)/ssh-brsock.obj $(OUT)/ssh-brsocks.obj $(OUT)/ssh-sftpio.obj: $(OUT)/ssh-%.obj: ce/ssh/%.c ce/ssh/client.h ce/ssh/ssh-api.h ce/ssh/dialog.h ce/ssh/forward.h ce/ssh/forward_internal.h ce/ssh/files.h ce/ssh/include/errno.h Makefile | $(OUT)
+$(OUT)/ssh-client.obj $(OUT)/ssh-keyfile.obj $(OUT)/ssh-dialog.obj $(OUT)/ssh-bridge.obj $(OUT)/ssh-brsock.obj $(OUT)/ssh-brsocks.obj $(OUT)/ssh-sftpio.obj: $(OUT)/ssh-%.obj: ce/ssh/%.c ce/ssh/client.h ce/ssh/keyfile.h ce/ssh/ssh-api.h ce/ssh/dialog.h ce/ssh/forward.h ce/ssh/forward_internal.h ce/ssh/files.h ce/ssh/include/errno.h Makefile | $(OUT)
 	rm -f $@
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /D_CRTIMP= $(CE_DEFINES) \
 		/I"$(CE_INCLUDE)" /Ice /Fo"$(call win,$@)" "$(call win,$<)"
@@ -136,5 +136,5 @@ $(OUT)/fileui.obj: ce/ssh/fileui.c ce/ssh/client.h ce/ssh/dialog.h ce/ssh/files.
 		/I"$(CE_INCLUDE)" /Ice /Fo"$(call win,$@)" "$(call win,$<)"
 	test -f $@
 
-SSH_APP = $(OUT)/ssh-client.obj $(OUT)/ssh-dialog.obj $(OUT)/ssh-bridge.obj $(OUT)/ssh-brsock.obj $(OUT)/ssh-brsocks.obj $(OUT)/ssh-sftpio.obj $(OUT)/fileui.obj $(OUT)/ssh-runtime.obj \
+SSH_APP = $(OUT)/ssh-client.obj $(OUT)/ssh-keyfile.obj $(OUT)/ssh-dialog.obj $(OUT)/ssh-bridge.obj $(OUT)/ssh-brsock.obj $(OUT)/ssh-brsocks.obj $(OUT)/ssh-sftpio.obj $(OUT)/fileui.obj $(OUT)/ssh-runtime.obj \
 	$(SSH_OUT)/probe-runtime.obj $(SSH_OBJECTS) $(SSH_SFTP) $(SSH_RUNTIME)

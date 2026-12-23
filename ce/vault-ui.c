@@ -38,15 +38,28 @@ BOOL vault_startup(HWND window)
 	return FALSE;
 }
 
+void vault_warn_missing(HWND window)
+{
+	if (vault_orphaned())
+		MessageBoxW(window, L"vault.key is missing, so the encrypted files in \\pWhelk\\vault can't be read. "
+		    L"Put it back before saving anything.", L"pWhelk", MB_OK | MB_ICONEXCLAMATION);
+}
+
 void vault_options(HWND window)
 {
 	WCHAR old[PASS_CAPACITY] = L"", pass[PASS_CAPACITY] = L"", again[PASS_CAPACITY] = L"";
-	BOOL change = vault_exists(), saved;
+	BOOL change = vault_exists(), saved, discard = FALSE;
 	int index;
 	LPCWSTR title = change ? L"Change Passphrase" : L"Set Passphrase";
 	LPCWSTR detail = NULL;
 
 	options_active = TRUE;
+	if (!change && vault_orphaned()) {
+		if (MessageBoxW(window, L"Delete the encrypted files left from the earlier passphrase? "
+		    L"They can't be recovered.", title, MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2) != IDYES)
+			goto done;
+		discard = TRUE;
+	}
 	if (change && !ssh_prompt(window, title, L"Current passphrase", TRUE, old, PASS_CAPACITY))
 		goto done;
 	if (!ssh_prompt(window, title, L"New passphrase (12 characters or more)", TRUE, pass, PASS_CAPACITY))
@@ -65,11 +78,15 @@ void vault_options(HWND window)
 		MessageBoxW(window, L"The passphrases differ.", title, MB_OK | MB_ICONEXCLAMATION);
 		goto done;
 	}
-	saved = change ? vault_change(old, pass, &detail) : vault_enable(pass, &detail);
+	saved = change ? vault_change(old, pass, &detail) : vault_enable(pass, discard, &detail);
 	if (!saved || detail)
 		MessageBoxW(window, detail ? detail : L"Could not save the passphrase.", title, MB_OK | MB_ICONEXCLAMATION);
 	else
 		MessageBoxW(window, change ? L"Passphrase changed." : L"Saved connection files are encrypted.", title, MB_OK);
+	if (saved && !change && vault_copies_left(FALSE) &&
+	    MessageBoxW(window, L"Delete the copies of unreadable files too? They aren't encrypted.", title,
+	                MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES && vault_copies_left(TRUE))
+		MessageBoxW(window, L"Some copies could not be deleted.", title, MB_OK | MB_ICONEXCLAMATION);
 done:
 	SecureZeroMemory(old, sizeof old);
 	SecureZeroMemory(pass, sizeof pass);

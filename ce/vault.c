@@ -20,6 +20,8 @@ static const WCHAR data_dir[] = L"\\pWhelk";
 static const WCHAR sealed_dir[] = L"\\pWhelk\\vault";
 static const WCHAR header_path[] = L"\\pWhelk\\vault.key";
 static const WCHAR lock_path[] = L"\\pWhelk\\vault.lock";
+/* There while the first setup runs, so its leftovers can be told apart. */
+static const WCHAR setup_path[] = L"\\pWhelk\\vault.setup";
 static const unsigned char header_magic[8] = {'P', 'W', 'V', 'K', 1, 0, 0, 0};
 static const unsigned char record_magic[8] = {'P', 'W', 'V', 'R', 1, 0, 0, 0};
 
@@ -287,8 +289,10 @@ BOOL vault_unlock(LPCWSTR password)
 	unlocked = unlock_key(password, master);
 	if (!unlocked)
 		vault_clear();
-	else
+	else {
+		DeleteFileW(setup_path);
 		cleanup_pending = !migrate(TRUE) || legacy_files_present();
+	}
 	return unlocked;
 }
 
@@ -512,15 +516,90 @@ static BOOL delete_if_present(LPCWSTR path)
 BOOL vault_delete(LPCWSTR path)
 {
 	WCHAR stored[MAX_PATH], backup[MAX_PATH];
+	BOOL found = FALSE;
 
 	if (!vault_storage_path(path, stored, MAX_PATH))
 		return FALSE;
 	if (vault_exists()) {
 		join(backup, stored, L".bak");
-		if (!delete_if_present(backup))
+		if (DeleteFileW(backup))
+			found = TRUE;
+		else if (!missing(GetLastError()))
 			return FALSE;
 	}
-	return delete_if_present(stored);
+	if (DeleteFileW(stored))
+		return TRUE;
+	if (!missing(GetLastError()))
+		return FALSE;
+	return found ? TRUE : fail(ERROR_FILE_NOT_FOUND);
+}
+
+/* Copies a file to the first unused .badN name. A missing file is fine. */
+static BOOL copy_aside(LPCWSTR source, LPCWSTR name)
+{
+	unsigned char buffer[512];
+	WCHAR path[MAX_PATH];
+	HANDLE from, to = INVALID_HANDLE_VALUE;
+	DWORD read, written;
+	int number;
+	BOOL ok = TRUE;
+
+	from = CreateFileW(source, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL, NULL);
+	if (from == INVALID_HANDLE_VALUE)
+		return missing(GetLastError());
+	for (number = 1; number < 100 && to == INVALID_HANDLE_VALUE; ++number) {
+		wsprintfW(path, L"%s.bad%d", name, number);
+		to = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+	}
+	if (to == INVALID_HANDLE_VALUE) {
+		CloseHandle(from);
+		return FALSE;
+	}
+	do {
+		ok = ReadFile(from, buffer, sizeof buffer, &read, NULL) &&
+			(!read || (WriteFile(to, buffer, read, &written, NULL) && written == read));
+	} while (ok && read);
+	ok = ok && FlushFileBuffers(to);
+	CloseHandle(from);
+	if (!CloseHandle(to))
+		ok = FALSE;
+	if (!ok)
+		DeleteFileW(path);
+	return ok;
+}
+
+BOOL vault_copies_left(BOOL remove)
+{
+	WIN32_FIND_DATAW item;
+	WCHAR path[MAX_PATH + 12];
+	HANDLE search;
+
+	for (;;) {
+		search = FindFirstFileW(L"\\pWhelk\\*.bad*", &item);
+		if (search == INVALID_HANDLE_VALUE)
+			return !missing(GetLastError()) && GetLastError() != ERROR_NO_MORE_FILES;
+		FindClose(search);
+		if (!remove)
+			return TRUE;
+		join(path, L"\\pWhelk\\", item.cFileName);
+		if (!DeleteFileW(path))
+			return TRUE;
+	}
+}
+
+BOOL vault_set_aside(LPCWSTR path)
+{
+	WCHAR stored[MAX_PATH], backup[MAX_PATH + 4];
+
+	if (!vault_storage_path(path, stored, MAX_PATH) || !copy_aside(stored, path))
+		return FALSE;
+	/* An encrypted record may only be left under its backup name. */
+	if (vault_exists()) {
+		join(backup, stored, L".bak");
+		return copy_aside(backup, path);
+	}
+	return TRUE;
 }
 
 static BOOL staged_name(LPCWSTR name)
@@ -622,14 +701,44 @@ static BOOL legacy_files_present(void)
 	return present;
 }
 
-BOOL vault_enable(LPCWSTR password, LPCWSTR *error)
+static BOOL sealed_files_present(void)
+{
+	WIN32_FIND_DATAW item;
+	HANDLE search = FindFirstFileW(L"\\pWhelk\\vault\\*", &item);
+	BOOL present;
+
+	if (search == INVALID_HANDLE_VALUE)
+		return !missing(GetLastError()) && GetLastError() != ERROR_NO_MORE_FILES;
+	do {
+		present = lstrcmpiW(item.cFileName, L".") && lstrcmpiW(item.cFileName, L"..");
+	} while (!present && FindNextFileW(search, &item));
+	if (!present)
+		present = GetLastError() != ERROR_NO_MORE_FILES;
+	FindClose(search);
+	return present;
+}
+
+BOOL vault_orphaned(void)
+{
+	if (vault_exists() || !sealed_files_present())
+		return FALSE;
+	/* An interrupted first setup still has the marker and the plain files. */
+	return path_state(setup_path) != 1 || !legacy_files_present();
+}
+
+BOOL vault_enable(LPCWSTR password, BOOL discard, LPCWSTR *error)
 {
 	*error = NULL;
 	if (vault_exists()) {
 		*error = L"Passphrase protection is already set";
 		return FALSE;
 	}
-	if (!ensure_directory(data_dir) || !ensure_directory(sealed_dir) || !clear_stage()) {
+	if (!discard && vault_orphaned()) {
+		*error = L"Encrypted files from an earlier passphrase are still there";
+		return FALSE;
+	}
+	if (!ensure_directory(data_dir) || !ensure_directory(sealed_dir) || !clear_stage() ||
+	    !write_all(setup_path, "", 1, CREATE_ALWAYS)) {
 		*error = L"Could not prepare the vault folder";
 		return FALSE;
 	}
@@ -650,6 +759,7 @@ BOOL vault_enable(LPCWSTR password, LPCWSTR *error)
 		return FALSE;
 	}
 	unlocked = TRUE;
+	DeleteFileW(setup_path);
 	cleanup_pending = !migrate(TRUE) || legacy_files_present();
 	if (cleanup_pending)
 		*error = L"Protected copies were saved. Some original files could not be removed from the pWhelk folder.";

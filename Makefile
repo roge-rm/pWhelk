@@ -28,8 +28,8 @@ test-advanced-tools: $(OUT)/test-session-tools $(OUT)/test-profile-proxy
 $(OUT)/test-session-tools: ce/terminal.c ce/terminal.h ce/session_tools.c ce/session_tools.h tests/session_tools.c | $(OUT)
 	$(CC) -std=c89 -pedantic -Wall -Wextra -Werror -Ice ce/terminal.c ce/session_tools.c tests/session_tools.c -o $@
 
-$(OUT)/test-profile-proxy: ce/profile_share.c ce/profile_share.h ce/profiles.h ce/proxy.c ce/proxy.h ce/route_kinds.h tests/advanced_tools.c | $(OUT)
-	$(CC) -std=c89 -pedantic -Wall -Wextra -Werror -Ice ce/profile_share.c ce/proxy.c tests/advanced_tools.c -o $@
+$(OUT)/test-profile-proxy: ce/profile_share.c ce/profile_share.h ce/profiles.h ce/proxy.c ce/proxy.h ce/route_kinds.h ce/ssh/keyfile.c ce/ssh/keyfile.h tests/advanced_tools.c | $(OUT)
+	$(CC) -std=c89 -pedantic -Wall -Wextra -Werror -Ice ce/profile_share.c ce/proxy.c ce/ssh/keyfile.c tests/advanced_tools.c -o $@
 
 test-telnet: $(OUT)/test-telnet
 	$<
@@ -59,6 +59,7 @@ $(OUT)/%.obj: ce/%.c Makefile | $(OUT)
 $(OUT)/pwhelk.obj $(OUT)/transport.obj $(OUT)/telnet.obj: ce/telnet.h
 $(OUT)/pwhelk.obj $(OUT)/transport.obj: ce/transport.h ce/lookup.h ce/profiles.h ce/ssh/client.h ce/proxy.h ce/route.h
 $(OUT)/transport.obj $(OUT)/remote.obj: ce/remote.h
+$(OUT)/transport.obj: ce/ssh/dialog.h
 $(OUT)/lookup.obj: ce/lookup.h ce/profiles.h
 $(OUT)/pwhelk.obj $(OUT)/terminal.obj $(OUT)/session_tools.obj: ce/terminal.h
 $(OUT)/pwhelk.obj $(OUT)/session_tools.obj: ce/session_tools.h
@@ -98,6 +99,6 @@ $(OUT)/ce-network-test.obj: tests/ce-network.c ce/transport.h ce/lookup.h ce/tel
 	$(CE_WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /D_CRTIMP= $(CE_DEFINES) \
 		/I"$(CE_INCLUDE)" /Ice /Fo"$(call win,$@)" "$(call win,$<)"
 
-$(OUT)/ce-network-test.exe: $(VAULT_OBJECTS) $(SSH_APP) $(OUT)/ce-network-test.obj $(OUT)/route.obj $(OUT)/proxy.obj $(OUT)/transport.obj $(OUT)/lookup.obj $(OUT)/remote.obj $(OUT)/telnet.obj $(OUT)/coredll.lib $(OUT)/winsock.lib $(OUT)/commctrl.lib
+$(OUT)/ce-network-test.exe: $(VAULT_OBJECTS) $(SSH_APP) $(OUT)/ce-network-test.obj $(OUT)/profiles.obj $(OUT)/route.obj $(OUT)/proxy.obj $(OUT)/transport.obj $(OUT)/lookup.obj $(OUT)/remote.obj $(OUT)/telnet.obj $(OUT)/coredll.lib $(OUT)/winsock.lib $(OUT)/commctrl.lib
 	$(CE_WINE) "$(CE_BIN)\LINK.EXE" /nologo /subsystem:windowsce,2.00 /machine:SH3 \
 		/entry:WinMain /nodefaultlib /stack:0x20000 /out:"$(call win,$@)" $(foreach file,$^,"$(call win,$(file))")

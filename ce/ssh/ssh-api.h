@@ -30,6 +30,7 @@ LIBSSH2_SESSION *libssh2_session_init_ex(void *(*allocate)(unsigned int, void **
 typedef void SshCallback(void);
 SshCallback *libssh2_session_callback_set2(LIBSSH2_SESSION *session, int type, SshCallback *callback);
 void libssh2_session_set_blocking(LIBSSH2_SESSION *session, int blocking);
+void libssh2_session_set_read_timeout(LIBSSH2_SESSION *session, long seconds);
 int libssh2_session_method_pref(LIBSSH2_SESSION *session, int method, const char *names);
 int libssh2_session_handshake(LIBSSH2_SESSION *session, SOCKET socket);
 int libssh2_session_block_directions(LIBSSH2_SESSION *session);

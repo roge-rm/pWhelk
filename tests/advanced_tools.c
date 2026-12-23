@@ -3,6 +3,7 @@
 #include "profile_share.h"
 #include "proxy.h"
 #include "route_kinds.h"
+#include "ssh/keyfile.h"
 
 static int response(Proxy *proxy, const unsigned char *bytes, unsigned int count)
 {
@@ -11,6 +12,44 @@ static int response(Proxy *proxy, const unsigned char *bytes, unsigned int count
 	while (count-- && !state)
 		state = proxy_consume(proxy, *bytes++);
 	return state;
+}
+
+/* A key header up to its rounds, with one key and a public key after it. */
+static const unsigned char key_header[] =
+	"openssh-key-v1\0" "\0\0\0\12aes256-ctr" "\0\0\0\6bcrypt"
+	"\0\0\0\30\0\0\0\20" "0123456789abcdef" "\0\0\0\30" "\0\0\0\1" "\0\0\0\3abc";
+#define KEY_HEADER_SIZE (sizeof key_header - 1)
+#define KDF_NAME 33
+#define ROUNDS 63
+
+static void test_keyfile(void)
+{
+	unsigned char key[KEY_HEADER_SIZE];
+	unsigned long rounds = 0;
+	unsigned int size;
+
+	memcpy(key, key_header, sizeof key);
+	assert(keyfile_rounds(key, sizeof key, &rounds) && rounds == 24);
+	for (size = 0; size < ROUNDS + 4; ++size)
+		assert(!keyfile_rounds(key, size, &rounds));
+	assert(keyfile_rounds(key, ROUNDS + 4, &rounds));
+	key[ROUNDS] = 0xff;
+	assert(keyfile_rounds(key, sizeof key, &rounds) && rounds == 0xff000018UL);
+	key[ROUNDS] = key[ROUNDS + 3] = 0;
+	assert(!keyfile_rounds(key, sizeof key, &rounds));
+	key[ROUNDS + 3] = 24;
+	/* Options too short for their own salt and rounds. */
+	key[ROUNDS - 21] = 0x17;
+	assert(!keyfile_rounds(key, sizeof key, &rounds));
+	key[ROUNDS - 21] = 0x18;
+	key[ROUNDS - 20] = 0xff;
+	assert(!keyfile_rounds(key, sizeof key, &rounds));
+	key[ROUNDS - 20] = 0;
+	key[KDF_NAME] = 'n';
+	assert(!keyfile_rounds(key, sizeof key, &rounds));
+	key[KDF_NAME] = 'b';
+	key[25] = '1';
+	assert(!keyfile_rounds(key, sizeof key, &rounds));
 }
 
 int main(void)
@@ -64,5 +103,6 @@ int main(void)
 	assert(proxy_start(&proxy, ROUTE_SOCKS, hostname, 2222));
 	assert(response(&proxy, greeting, sizeof greeting) == PROXY_WAITING);
 	assert(response(&proxy, domain, sizeof domain) == PROXY_READY);
+	test_keyfile();
 	return 0;
 }

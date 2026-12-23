@@ -1,4 +1,5 @@
 #include "forward_internal.h"
+#include "dialog.h"
 
 extern void *memset(void *, int, unsigned int);
 
@@ -18,7 +19,7 @@ Forward *forward_start(int mode, unsigned short listen_port, const char *host,
 	for (i = 0; host && host[i] && i + 1 < sizeof forward->host; ++i)
 		forward->host[i] = host[i];
 	forward->state = F_LISTEN;
-	forward->started = GetTickCount();
+	forward->started = network_ticks();
 	forward->status = L"Starting SSH listener";
 	if (mode == FORWARD_REMOTE) {
 		if (inet_addr(forward->host) == INADDR_NONE) {
@@ -68,6 +69,11 @@ LPCWSTR forward_status(Forward *forward)
 	return forward ? forward->status : L"No SSH forward";
 }
 
+BOOL forward_opening(Forward *forward)
+{
+	return forward && forward->state == F_OPEN;
+}
+
 int forward_blocked(LIBSSH2_SESSION *session, int result, BOOL *held)
 {
 	if (result != SSH_AGAIN)
@@ -78,7 +84,7 @@ int forward_blocked(LIBSSH2_SESSION *session, int result, BOOL *held)
 
 static void begin_peer(Forward *forward)
 {
-	forward->started = GetTickCount();
+	forward->started = network_ticks();
 	forward->up_count = forward->down_offset = forward->down_size = 0;
 	forward->peer_eof = forward->server_eof = forward->eof_sent = forward->prefer_read = FALSE;
 	forward->operation = OP_NONE;
@@ -128,8 +134,14 @@ int forward_pump(Forward *forward, LIBSSH2_SESSION *session, BOOL *held)
 			forward->remote = libssh2_channel_forward_listen_ex(session, "127.0.0.1",
 				forward->listen_port, NULL, 1);
 		if (!forward->remote) {
-			if (forward_blocked(session, libssh2_session_last_errno(session), held))
-				return GetTickCount() - forward->started < OPEN_TIMEOUT ? 0 : -2;
+			if (forward_blocked(session, libssh2_session_last_errno(session), held)) {
+				/* The request can't be withdrawn, so keep asking until it's answered. */
+				if (forward->stopping)
+					forward->status = L"Stopping when the server answers";
+				else if (network_ticks() - forward->started >= OPEN_TIMEOUT)
+					forward->status = L"Still waiting for the server to answer";
+				return 0;
+			}
 			forward->status = L"Server refused the remote listener";
 			return -1;
 		}
@@ -164,7 +176,7 @@ int forward_pump(Forward *forward, LIBSSH2_SESSION *session, BOOL *held)
 		}
 		break;
 	case F_SOCKS:
-		if (forward->stopping || GetTickCount() - forward->started >= OPEN_TIMEOUT)
+		if (forward->stopping || network_ticks() - forward->started >= OPEN_TIMEOUT)
 			forward->state = F_CLOSE;
 		else
 			forward_socks_handshake(forward);
@@ -174,11 +186,23 @@ int forward_pump(Forward *forward, LIBSSH2_SESSION *session, BOOL *held)
 		forward->channel = libssh2_channel_direct_tcpip_ex(session, host,
 			forward->mode == FORWARD_SOCKS ? forward->target_port : forward->port,
 			"127.0.0.1", forward->listen_port);
-		if (!forward->channel && forward_blocked(session, libssh2_session_last_errno(session), held))
-			return GetTickCount() - forward->started < OPEN_TIMEOUT ? 0 : -2;
+		if (!forward->channel && forward_blocked(session, libssh2_session_last_errno(session), held)) {
+			/* The open can't be withdrawn. Close the peer and stay here with the
+			 * same target until it's answered. */
+			if (forward->stopping) {
+				forward_close_peer(forward);
+				forward->status = L"Stopping when the server answers";
+			} else if (network_ticks() - forward->started >= OPEN_TIMEOUT) {
+				forward_close_peer(forward);
+				forward->status = L"Target timed out. Waiting for the server to answer";
+			}
+			return 0;
+		}
 		if (!forward->channel)
 			forward->status = L"SSH server refused the target connection";
-		if (forward->stopping)
+		else if (forward->peer == INVALID_SOCKET)
+			forward->status = L"The target took too long to answer";
+		if (forward->stopping || forward->peer == INVALID_SOCKET)
 			forward->state = F_CLOSE;
 		else if (forward->mode == FORWARD_SOCKS)
 			forward_socks_reply(forward, forward->channel ? 0 : 5);
@@ -187,7 +211,7 @@ int forward_pump(Forward *forward, LIBSSH2_SESSION *session, BOOL *held)
 		break;
 	case F_CONNECT:
 		result = forward_ready(forward->peer, TRUE);
-		if (forward->stopping || result < 0 || GetTickCount() - forward->started >= OPEN_TIMEOUT)
+		if (forward->stopping || result < 0 || network_ticks() - forward->started >= OPEN_TIMEOUT)
 			forward->state = F_CLOSE;
 		else if (result) {
 			size = sizeof error;

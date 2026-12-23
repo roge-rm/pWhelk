@@ -245,13 +245,15 @@ def main():
                                 emu.settle(lambda im: im.crop(box).tobytes() == expected_pixels,
                                            title, 30, lambda im: im.crop(box).tobytes())
 
+                            # The line above names the jump host or the target.
+                            question_line = (126, 71, 294, 87)
                             match_picture('host-key.png', (112, 32, 215, 56), 'jump target trust dialogue')
                             emu.shot('jump-target.png')
                             emu.tap(286, 160)
-                            match_picture('identity-dialog.png', (122, 27, 294, 77), 'jump target key dialogue')
+                            match_picture('identity-dialog.png', question_line, 'jump target key dialogue')
                             emu.type('\\storage card\\client.key')
                             emu.keys('enter')
-                            match_picture('passphrase-dialog.png', (122, 27, 294, 77), 'jump target passphrase dialogue')
+                            match_picture('passphrase-dialog.png', question_line, 'jump target passphrase dialogue')
                             emu.type(password)
                             emu.keys('enter')
                     emu.until(lambda im: 3800 < runner.ce_dark(im, (150, 26, 640, 210)) < 8000,

@@ -1,7 +1,10 @@
 #include "transport.h"
 #include "remote.h"
+#include "ssh/dialog.h"
 
 #define CONNECT_TIMEOUT 15000UL
+/* For all of a host's addresses together. */
+#define CONNECT_TOTAL 45000UL
 #define LOOKUP_TIMEOUT 15000UL
 #define DIAL_TIMEOUT 60000UL
 #define TELNET_REPLY_LIMIT 16
@@ -102,7 +105,7 @@ static void connected(Transport *transport)
 			return;
 		}
 		transport->state = TRANSPORT_PROXY;
-		transport->started = GetTickCount();
+		transport->started = network_ticks();
 		set_status(transport, L"Opening proxy tunnel");
 	} else if (transport->route.kind == ROUTE_JUMP) {
 		transport->jump = ssh_start_gateway(transport->window, transport->socket,
@@ -134,7 +137,7 @@ static void poll_proxy(Transport *transport)
 	unsigned char byte;
 	int result, budget, error;
 
-	if (GetTickCount() - transport->started >= CONNECT_TIMEOUT) {
+	if (network_ticks() - transport->started >= CONNECT_TIMEOUT) {
 		transport_close(transport, L"Proxy connection timed out");
 		return;
 	}
@@ -187,10 +190,10 @@ static void poll_jump(Transport *transport)
 		result = ssh_advance(transport->jump, 0, 0, &status);
 		if (result > 0) {
 			transport->state = TRANSPORT_JUMP_CHANNEL;
-			transport->started = GetTickCount();
+			transport->started = network_ticks();
 		}
 	} else {
-		if (GetTickCount() - transport->started >= CONNECT_TIMEOUT) {
+		if (network_ticks() - transport->started >= CONNECT_TIMEOUT) {
 			transport_close(transport, L"SSH jump channel timed out");
 			return;
 		}
@@ -226,7 +229,8 @@ static void connect_next(Transport *transport, int error)
 	address.sin_family = AF_INET;
 	address.sin_port = htons(transport->route.kind ? transport->route.port : transport->port);
 	while (transport->address_next < transport->address_count) {
-		if (GetTickCount() - transport->started >= CONNECT_TIMEOUT) {
+		transport->started = network_ticks();
+		if (transport->started - transport->connect_started >= CONNECT_TOTAL) {
 			transport_close(transport, L"Connection timed out");
 			return;
 		}
@@ -257,7 +261,7 @@ static void connect_next(Transport *transport, int error)
 static void start_connect(Transport *transport)
 {
 	transport->address_next = 0;
-	transport->started = GetTickCount();
+	transport->connect_started = network_ticks();
 	connect_next(transport, 0);
 }
 
@@ -274,7 +278,7 @@ static void start_lookup(Transport *transport)
 	transport->lookup = lookup_start(connection_host, &error);
 	if (transport->lookup) {
 		transport->state = TRANSPORT_RESOLVING;
-		transport->started = GetTickCount();
+		transport->started = network_ticks();
 		set_status(transport, L"Resolving host");
 	} else {
 		socket_error(transport, L"Could not start host lookup", error);
@@ -286,7 +290,7 @@ static void check_dial(Transport *transport)
 	DWORD error;
 	int state;
 
-	if (GetTickCount() - transport->started >= DIAL_TIMEOUT) {
+	if (network_ticks() - transport->started >= DIAL_TIMEOUT) {
 		transport_close(transport, L"Remote Networking timed out");
 		return;
 	}
@@ -324,7 +328,7 @@ static BOOL open_serial(Transport *transport)
 		socket_error(transport, L"Could not read COM settings", GetLastError());
 		return FALSE;
 	}
-	settings.BaudRate = transport->port;
+	settings.BaudRate = profile_baud(transport->port);
 	settings.ByteSize = 8;
 	settings.Parity = NOPARITY;
 	settings.StopBits = ONESTOPBIT;
@@ -386,7 +390,7 @@ BOOL transport_open(Transport *transport, HWND window, const Profile *profile, i
 		return open_serial(transport);
 	telnet_reset(&transport->telnet);
 	telnet_size(&transport->telnet, columns, rows, NULL, NULL);
-	transport->started = GetTickCount();
+	transport->started = network_ticks();
 	state = remote_acquire(window, transport->dial, &error);
 	if (state == REMOTE_DIALLING)
 		transport->remote = TRUE;
@@ -412,7 +416,7 @@ static void check_lookup(Transport *transport)
 		} else {
 			socket_error(transport, L"Host lookup failed", error ? error : WSAHOST_NOT_FOUND);
 		}
-	} else if (GetTickCount() - transport->started >= LOOKUP_TIMEOUT) {
+	} else if (network_ticks() - transport->started >= LOOKUP_TIMEOUT) {
 		transport_close(transport, L"Host lookup timed out");
 	}
 }
@@ -440,8 +444,12 @@ static void check_connect(Transport *transport)
 		else {
 			connected(transport);
 		}
-	} else if (GetTickCount() - transport->started >= CONNECT_TIMEOUT) {
-		transport_close(transport, L"Connection timed out");
+	} else if (network_ticks() - transport->started >= CONNECT_TIMEOUT ||
+	           network_ticks() - transport->connect_started >= CONNECT_TOTAL) {
+		if (transport->address_next < transport->address_count)
+			connect_next(transport, WSAETIMEDOUT);
+		else
+			transport_close(transport, L"Connection timed out");
 	}
 }
 

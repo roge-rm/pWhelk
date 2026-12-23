@@ -34,6 +34,10 @@
 #define ID_FORWARD_STATUS 440
 #define ID_SSH_FILES 441
 #define ID_SNIPPET_DELETE 442
+/* Bytes of a paste handed to the transport in one poll. */
+#define PASTE_CHUNK 512
+
+void *SecureZeroMemory(void *data, unsigned int size);
 
 typedef struct Session {
 	Terminal terminal;
@@ -43,6 +47,12 @@ typedef struct Session {
 	int scroll, anchor, selection, find_before;
 	WCHAR query[64];
 	HANDLE log;
+	/* Paste still to be sent, allocated only while there is one. */
+	unsigned char *paste;
+	int paste_length, paste_sent;
+	/* Changes on every connect, to spot one replaced under a message box. */
+	unsigned opened;
+	unsigned short high;
 } Session;
 
 static Session sessions[SESSION_LIMIT];
@@ -70,13 +80,14 @@ static int cells_fit(int pixels, int size)
 
 static void refresh(void)
 {
-	WCHAR status[170];
+	WCHAR status[190];
 
 	if (!active)
 		return;
-	wsprintfW(status, L"%.48s  |  %s  |  %d x %d%s",
+	wsprintfW(status, L"%.48s  |  %s  |  %d x %d%s%s",
 		active->profile.name[0] ? active->profile.name : active->profile.host,
-		active->transport.status, columns, rows, active->log ? L"  |  Logging" : active->scroll ? L"  |  Scrollback" : L"");
+		active->transport.status, columns, rows, active->log ? L"  |  Logging" : active->scroll ? L"  |  Scrollback" : L"",
+		active->paste ? L"  |  Pasting" : L"");
 	SetWindowTextW(status_bar, status);
 	InvalidateRect(terminal_window, NULL, FALSE);
 }
@@ -152,6 +163,8 @@ static BOOL open_profile(const Profile *profile)
 	session->scroll = 0;
 	session->query[0] = 0;
 	session->log = NULL;
+	session->high = 0;
+	++session->opened;
 	session->anchor = session->selection = -1;
 	session->used = TRUE;
 	show_session(session);
@@ -166,6 +179,37 @@ static void stop_log(Session *session)
 	}
 }
 
+static void drop_paste(Session *session)
+{
+	if (session->paste) {
+		SecureZeroMemory(session->paste, session->paste_length);
+		LocalFree(session->paste);
+		session->paste = NULL;
+	}
+}
+
+/* Sends the next piece once the transport has drained. */
+static void pump_paste(Session *session)
+{
+	int count;
+
+	if (!session->paste)
+		return;
+	if (session->transport.state != TRANSPORT_CONNECTED) {
+		drop_paste(session);
+		return;
+	}
+	if (session->transport.pending != session->transport.sent)
+		return;
+	count = paste_chunk(session->paste + session->paste_sent,
+		session->paste_length - session->paste_sent, PASTE_CHUNK);
+	if (!transport_send(&session->transport, session->paste + session->paste_sent, count))
+		return;
+	session->paste_sent += count;
+	if (session->paste_sent == session->paste_length)
+		drop_paste(session);
+}
+
 static void close_session(void)
 {
 	int index;
@@ -173,6 +217,7 @@ static void close_session(void)
 	if (!active)
 		return;
 	transport_close(&active->transport, L"Disconnected");
+	drop_paste(active);
 	stop_log(active);
 	active->used = FALSE;
 	for (index = 0; index < SESSION_LIMIT; ++index) {
@@ -195,7 +240,9 @@ static void poll_sessions(void)
 {
 	unsigned char bytes[512];
 	Session *session;
-	int index, count, history;
+	int index, count;
+	unsigned long added;
+	BOOL pasting;
 	int state;
 	DWORD written;
 	BOOL changed = FALSE;
@@ -219,12 +266,12 @@ static void poll_sessions(void)
 				MessageBeep(0);
 			}
 			session->find_before = (TERM_HISTORY + TERM_ROWS) * TERM_COLS;
-			history = session->terminal.history_count;
+			added = session->terminal.history_added;
 			term_feed(&session->terminal, bytes, count, session_reply, session);
 			if (session->terminal.alt)
 				session->scroll = 0;
 			else if (session->scroll)
-				session->scroll = bound(session->scroll + session->terminal.history_count - history,
+				session->scroll = bound(session->scroll + (int)(session->terminal.history_added - added),
 					0, session->terminal.history_count);
 			session->anchor = session->selection = -1;
 			if (session == active && selecting) {
@@ -232,7 +279,10 @@ static void poll_sessions(void)
 				ReleaseCapture();
 			}
 		}
-		if (session == active && (count || state != session->transport.state))
+		pasting = session->paste != NULL;
+		pump_paste(session);
+		if (session == active && (count || state != session->transport.state ||
+		    pasting != (session->paste != NULL)))
 			changed = TRUE;
 	}
 	polling_sessions = FALSE;
@@ -389,6 +439,11 @@ static BOOL input_bytes(const unsigned char *bytes, int length)
 {
 	if (!active || active->transport.state != TRANSPORT_CONNECTED)
 		return FALSE;
+	/* Input can't go in the middle of a paste. */
+	if (active->paste) {
+		MessageBeep(0);
+		return FALSE;
+	}
 	active->anchor = active->selection = -1;
 	active->scroll = 0;
 	if (!transport_send(&active->transport, bytes, length)) {
@@ -416,36 +471,55 @@ static int enter_bytes(unsigned char *bytes)
 
 static void paste_selection(void)
 {
-	unsigned char bytes[768];
+	unsigned char eol[2], *queue = NULL;
 	LPCWSTR text;
-	int count = 0;
-	BOOL multiline = FALSE, too_long = FALSE;
+	Session *session = active;
+	unsigned opened;
+	int length = 0, size = 0, eol_length, bracketed, multiline = 0;
 
-	if (!active || active->transport.state != TRANSPORT_CONNECTED ||
-	    !OpenClipboard(main_window))
+	if (!session || session->transport.state != TRANSPORT_CONNECTED)
 		return;
-	text = (LPCWSTR)GetClipboardData(CF_UNICODETEXT);
-	while (text && *text) {
-		if (count + 3 > sizeof bytes) {
-			too_long = TRUE;
-			break;
-		}
-		if (*text == L'\r' || *text == L'\n') {
-			multiline = TRUE;
-			count += enter_bytes(bytes + count);
-			if (*text == L'\r' && text[1] == L'\n')
-				++text;
-		} else {
-			count += term_utf8(*text, bytes + count);
-		}
-		++text;
+	if (session->paste) {
+		MessageBeep(0);
+		return;
 	}
+	if (!OpenClipboard(main_window))
+		return;
+	opened = session->opened;
+	bracketed = session->terminal.bracketed;
+	eol_length = enter_bytes(eol);
+	text = (LPCWSTR)GetClipboardData(CF_UNICODETEXT);
+	while (text && length <= PASTE_LIMIT && text[length])
+		++length;
+	if (length && length <= PASTE_LIMIT)
+		size = paste_encode(text, length, eol, eol_length, bracketed, NULL, &multiline);
+	if (size && (queue = LocalAlloc(LMEM_FIXED, size)) != NULL)
+		paste_encode(text, length, eol, eol_length, bracketed, queue, &multiline);
 	CloseClipboard();
-	if (too_long)
+	if (length > PASTE_LIMIT) {
 		MessageBoxW(main_window, L"Select a shorter block of text.", L"Paste", MB_OK);
-	else if (count && (!multiline || MessageBoxW(main_window, L"Paste text with line breaks?",
-	    L"Paste", MB_OKCANCEL) == IDOK))
-		input_bytes(bytes, count);
+		return;
+	}
+	if (!queue) {
+		if (size)
+			MessageBoxW(main_window, L"Not enough memory to paste.", L"Paste", MB_OK);
+		return;
+	}
+	if ((bracketed || !multiline || MessageBoxW(main_window, L"Paste text with line breaks?",
+	    L"Paste", MB_OKCANCEL) == IDOK) && session == active && session->used &&
+	    session->opened == opened && !session->paste &&
+	    session->transport.state == TRANSPORT_CONNECTED) {
+		session->paste = queue;
+		session->paste_length = size;
+		session->paste_sent = 0;
+		session->anchor = session->selection = -1;
+		session->scroll = 0;
+		pump_paste(session);
+		refresh();
+		return;
+	}
+	SecureZeroMemory(queue, size);
+	LocalFree(queue);
 }
 
 static void find_text(BOOL repeat)
@@ -535,7 +609,8 @@ static void snippet_delete(void)
 	                MB_YESNO | MB_DEFBUTTON2) != IDYES)
 		return;
 	if (!vault_delete(path))
-		MessageBoxW(main_window, L"Could not delete the snippet.", L"Delete Snippet", MB_OK);
+		MessageBoxW(main_window, GetLastError() == ERROR_FILE_NOT_FOUND ? L"Snippet not found." :
+		    L"Could not delete the snippet.", L"Delete Snippet", MB_OK);
 }
 
 static int snippet_value(void *context, const unsigned short *name, unsigned short *value, int capacity)
@@ -549,6 +624,7 @@ static void snippet_send(void)
 	unsigned char bytes[3 * SNIPPET_LIMIT];
 	int length, count = 0, i;
 	DWORD size;
+	unsigned short high = 0;
 
 	if (!active || active->transport.state != TRANSPORT_CONNECTED || !snippet_path(path))
 		return;
@@ -559,8 +635,9 @@ static void snippet_send(void)
 			return;
 		if (length > 0) {
 			for (i = 0; i < length && (output[i] >= 32 || output[i] == '\t'); ++i)
-				count += term_utf8(output[i], bytes + count);
+				count += session_utf8(&high, output[i], bytes + count);
 			if (i == length) {
+				count += session_utf8(&high, 0, bytes + count);
 				input_bytes(bytes, count);
 				return;
 			}
@@ -608,6 +685,10 @@ static void start_forward(int mode)
 		port = prompt_port(title, L"Target port");
 		if (!port)
 			return;
+	}
+	if (active->transport.state != TRANSPORT_CONNECTED) {
+		MessageBoxW(main_window, L"The SSH session has closed.", title, MB_OK);
+		return;
 	}
 	if (!ssh_start_forward(active->transport.ssh, mode, listen_port, host, port))
 		MessageBoxW(main_window, L"Could not start the forward. Check the target and listen port.", title, MB_OK);
@@ -665,7 +746,7 @@ static BOOL terminal_key(WPARAM key)
 
 static LRESULT CALLBACK view_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
-	unsigned char bytes[3];
+	unsigned char bytes[8];
 	int count;
 
 	switch (message) {
@@ -702,10 +783,15 @@ static LRESULT CALLBACK view_proc(HWND window, UINT message, WPARAM wparam, LPAR
 		return 0;
 	case WM_CHAR:
 		if (active) {
+			count = session_utf8(&active->high,
+				(unsigned short)(wparam == '\r' ? 0 : wparam), bytes);
 			if (wparam == '\r')
-				count = enter_bytes(bytes);
-			else
-				count = term_utf8((unsigned short)wparam, bytes);
+				count += enter_bytes(bytes + count);
+			else if (!wparam)
+				bytes[count++] = 0;
+			/* A high surrogate waits for its pair. */
+			if (!count)
+				return 0;
 			if (input_bytes(bytes, count) && active->profile.protocol == PROTO_TELNET &&
 			    !telnet_remote_echo(&active->transport.telnet)) {
 				if (wparam == '\r') {
@@ -837,12 +923,16 @@ static BOOL session_command(int id)
 	case ID_DISCONNECT:
 		if (active) {
 			transport_close(&active->transport, L"Disconnected");
+			drop_paste(active);
 			refresh();
 		}
 		break;
 	case ID_RECONNECT:
 		if (active) {
 			transport_close(&active->transport, L"Disconnected");
+			drop_paste(active);
+			active->high = 0;
+			++active->opened;
 			if (transport_open(&active->transport, main_window, &active->profile, columns, rows)) {
 				static const unsigned char reconnect_line[] = "\r\n";
 
@@ -927,6 +1017,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 		for (index = 0; index < SESSION_LIMIT; ++index)
 			if (sessions[index].used) {
 				stop_log(&sessions[index]);
+				drop_paste(&sessions[index]);
 				transport_close(&sessions[index].transport, L"Disconnected");
 			}
 		if (terminal_font)
@@ -994,6 +1085,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 			vault_release();
 			return 0;
 		}
+	} else {
+		vault_warn_missing(window);
 	}
 	if (!workspace_create(window, instance, open_profile) || !create_session_controls(window, instance) ||
 	    !SetTimer(window, POLL_TIMER, 40, NULL)) {

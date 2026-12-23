@@ -1,6 +1,6 @@
 #include "terminal.h"
 
-enum { TEXT, ESCAPE, CSI, STRING, STRING_ESC, CHARSET, ESC_INTERMEDIATE };
+enum { TEXT, ESCAPE, CSI, STRING, STRING_ESC, CHARSET, CHARSET_G1, ESC_INTERMEDIATE };
 
 static int limit(int value, int low, int high)
 {
@@ -40,6 +40,7 @@ static void clear_screen(TermScreen *page)
 		clear_cells(page->cell[row], 0, TERM_COLS, TERM_DEFAULT);
 	page->row = page->col = page->saved_row = page->saved_col = 0;
 	page->saved_style = TERM_DEFAULT;
+	page->saved_g0 = page->saved_g1 = page->saved_shift = 0;
 }
 
 void term_reconnect(Terminal *term)
@@ -47,7 +48,9 @@ void term_reconnect(Terminal *term)
 	term->top = 0;
 	term->bottom = term->rows - 1;
 	term->state = TEXT;
-	term->alt = term->application = term->origin = term->insert = term->graphic = 0;
+	term->alt = term->application = term->origin = term->insert = term->bracketed = 0;
+	term->g0 = term->g1 = term->shift = 0;
+	term->normal.saved_g0 = term->normal.saved_g1 = term->normal.saved_shift = 0;
 	term->cursor = term->wrap = 1;
 	term->style = TERM_DEFAULT;
 	term->utf_left = 0;
@@ -123,6 +126,7 @@ static void add_history(Terminal *term, const TermCell *line)
 	if (slot >= TERM_HISTORY)
 		slot -= TERM_HISTORY;
 	copy_cells(term->history[slot], line, term->cols);
+	++term->history_added;
 	if (term->history_count < TERM_HISTORY)
 		++term->history_count;
 	else if (++term->history_first == TERM_HISTORY)
@@ -199,7 +203,7 @@ static void put(Terminal *term, unsigned short glyph)
 	if (term->insert)
 		shift_cells(term, page, 1, 1);
 	cell = &page->cell[page->row][page->col];
-	cell->glyph = term->graphic && glyph >= 96 && glyph <= 126 ? graphics[glyph - 96] : glyph;
+	cell->glyph = (term->shift ? term->g1 : term->g0) && glyph >= 96 && glyph <= 126 ? graphics[glyph - 96] : glyph;
 	cell->style = term->style;
 	if (term->wrap || page->col < term->cols - 1)
 		++page->col;
@@ -210,6 +214,9 @@ static void save_cursor(Terminal *term, TermScreen *page)
 	page->saved_col = limit(page->col, 0, term->cols - 1);
 	page->saved_row = page->row;
 	page->saved_style = term->style;
+	page->saved_g0 = term->g0;
+	page->saved_g1 = term->g1;
+	page->saved_shift = term->shift;
 }
 
 static void restore_cursor(Terminal *term, TermScreen *page)
@@ -217,6 +224,9 @@ static void restore_cursor(Terminal *term, TermScreen *page)
 	page->col = page->saved_col;
 	page->row = page->saved_row;
 	term->style = page->saved_style;
+	term->g0 = page->saved_g0;
+	term->g1 = page->saved_g1;
+	term->shift = page->saved_shift;
 }
 
 static void sgr(Terminal *term)
@@ -284,6 +294,7 @@ static void mode(Terminal *term, int set)
 				--screen(term)->col;
 			break;
 		case 25: term->cursor = set; break;
+		case 2004: term->bracketed = set; break;
 		case 47: case 1047: case 1049:
 			if (set != term->alt) {
 				if (set) {
@@ -357,7 +368,8 @@ static void csi(Terminal *term, unsigned char final, TermReply reply, void *cont
 
 	if (term->intermediate || (term->private_mode && final != 'h' && final != 'l'))
 		return;
-	if (final != 'm' && final != 'n' && final != 'c' && page->col == term->cols)
+	if (final != 'm' && final != 'n' && final != 'c' &&
+	    final != 'h' && final != 'l' && page->col == term->cols)
 		--page->col;
 	switch (final) {
 	case 'A': page->row = limit(page->row - n, top, bottom); break;
@@ -446,6 +458,8 @@ static void control(Terminal *term, unsigned char byte)
 		index_line(term, page);
 		break;
 	case '\r': page->col = 0; break;
+	case 14: term->shift = 1; break;
+	case 15: term->shift = 0; break;
 	}
 }
 
@@ -500,7 +514,8 @@ static void escape(Terminal *term, unsigned char byte)
 		term->count = 1;
 		break;
 	case ']': case 'P': case '^': case '_': term->state = STRING; break;
-	case '(': case ')': term->state = CHARSET; break;
+	case '(': term->state = CHARSET; break;
+	case ')': term->state = CHARSET_G1; break;
 	case '#': case '%': term->state = ESC_INTERMEDIATE; break;
 	case '7': save_cursor(term, page); break;
 	case '8': restore_cursor(term, page); break;
@@ -549,8 +564,11 @@ void term_feed(Terminal *term, const unsigned char *bytes, int length, TermReply
 			control(term, byte);
 		} else if (term->state == ESCAPE) {
 			escape(term, byte);
-		} else if (term->state == CHARSET) {
-			term->graphic = byte == '0';
+		} else if (term->state == CHARSET || term->state == CHARSET_G1) {
+			if (term->state == CHARSET)
+				term->g0 = byte == '0';
+			else
+				term->g1 = byte == '0';
 			term->state = TEXT;
 		} else if (term->state == ESC_INTERMEDIATE) {
 			term->state = TEXT;

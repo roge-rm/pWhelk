@@ -19,6 +19,22 @@ if 'ssh_ce_seeded = ret == 0' not in text or '_libssh2_mbedtls_entropy' in text:
     sys.exit('unexpected libssh2 Mbed TLS source')
 pathlib.Path(sys.argv[2]).write_text(text)
 
+# Forwarded channels, a jump host's included, wait with at most this much unread
+# data. Shell and SFTP channels keep their own windows.
+def forward_window(name, function, count):
+    path = source.with_name(name)
+    text = path.read_text()
+    start = text.index('\n' + function)
+    end = text.index('\n}\n', start)
+    body = text[start:end]
+    if body.count('LIBSSH2_CHANNEL_WINDOW_DEFAULT') != count:
+        sys.exit(f'unexpected libssh2 forward window in {name}')
+    path.write_text(text[:start] + body.replace('LIBSSH2_CHANNEL_WINDOW_DEFAULT', '65536') + text[end:])
+
+
+forward_window('channel.c', 'channel_direct_tcpip(LIBSSH2_SESSION', 1)
+forward_window('packet.c', 'packet_queue_listener(LIBSSH2_SESSION', 2)
+
 source = source.with_name('misc.c')
 text = source.read_text()
 boundary = '    if(!session) {\n'

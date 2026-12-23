@@ -32,6 +32,7 @@ LPCWSTR ssh_forward_status(SshClient *client);
 BOOL ssh_files_start(SshClient *client, int operation, LPCWSTR local, LPCWSTR remote, HWND list);
 void ssh_files_cancel(SshClient *client);
 BOOL ssh_files_busy(SshClient *client);
+BOOL ssh_files_opened(SshClient *client);
 LPCWSTR ssh_files_status(SshClient *client);
 
 #endif

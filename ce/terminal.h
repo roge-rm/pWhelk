@@ -19,14 +19,19 @@ typedef struct TermScreen {
 	TermCell cell[TERM_ROWS][TERM_COLS];
 	int row, col, saved_row, saved_col;
 	unsigned short saved_style;
+	int saved_g0, saved_g1, saved_shift;
 } TermScreen;
 
 typedef struct Terminal {
 	TermScreen normal, alternate;
 	TermCell history[TERM_HISTORY][TERM_COLS];
 	int cols, rows, history_first, history_count;
+	/* Lines ever added to history, so a scrolled view can stay put. */
+	unsigned long history_added;
 	int top, bottom, state, count, private_mode, intermediate;
-	int alt, cursor, application, wrap, origin, insert, graphic;
+	int alt, cursor, application, wrap, origin, insert, bracketed;
+	/* Line drawing flags for G0 and G1; shift is 1 while G1 is in use. */
+	int g0, g1, shift;
 	int params[TERM_PARAMS];
 	unsigned short style;
 	unsigned long codepoint, minimum;

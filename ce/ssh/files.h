@@ -12,6 +12,10 @@ void files_cancel(Files *files);
 void files_destroy(Files *files);
 int files_pump(Files *files, struct _LIBSSH2_SESSION *session);
 BOOL files_busy(Files *files);
+/* Holds back a file channel that hasn't been opened yet. FALSE if it has. */
+BOOL files_wait(Files *files);
+/* TRUE once the last folder asked for has started to list. */
+BOOL files_opened(Files *files);
 LPCWSTR files_status(Files *files);
 void files_window(HWND parent, HINSTANCE instance, SshClient **client);
 

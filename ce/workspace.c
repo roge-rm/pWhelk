@@ -16,6 +16,9 @@ enum {
 	ID_PASSPHRASE
 };
 
+/* Six digits, for 115200 baud. */
+#define PORT_TEXT 7
+
 static const WCHAR *const slot_names[] = {L"\\pWhelk\\profiles.a", L"\\pWhelk\\profiles.b"};
 static const WCHAR *const protocols[] = {L"Telnet", L"Raw TCP", L"SSH", L"Serial"};
 static const WCHAR *const endings[] = {L"CRLF", L"CR", L"LF"};
@@ -26,6 +29,8 @@ static POINT press;
 static BOOL holding;
 static Profiles profiles, slots[2];
 static int active_slot = -1;
+/* Slots that exist but can't be used; each is copied aside before a write. */
+static int bad_slot[2];
 static BOOL (*connect_profile)(const Profile *);
 static Profile editing;
 static BOOL quick, options;
@@ -49,27 +54,62 @@ static BOOL equal_text(const WCHAR *first, const WCHAR *second)
 	return *first == *second;
 }
 
-static BOOL load_profiles(void)
+static void load_profiles(void)
 {
-	DWORD bytes;
-	int i;
-	BOOL unreadable = FALSE;
+	DWORD bytes, error;
+	int i, found[2];
 
 	profiles_defaults(&profiles);
 	for (i = 0; i < 2; ++i) {
-		if (!vault_read(slot_names[i], &slots[i], sizeof slots[i], &bytes)) {
-			DWORD error = GetLastError();
-			unreadable |= error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
-			slots[i].version = 0;
-		} else if (bytes != sizeof slots[i] || !profiles_valid(&slots[i])) {
-			unreadable = TRUE;
-			slots[i].version = 0;
+		if (vault_read(slot_names[i], &slots[i], sizeof slots[i], &bytes)) {
+			found[i] = bytes == sizeof slots[i] ? 1 : -1;
+		} else {
+			error = GetLastError();
+			found[i] = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? 0 : -1;
 		}
 	}
-	active_slot = profiles_choose(&slots[0], &slots[1]);
+	active_slot = profiles_slots(slots, found, bad_slot);
 	if (active_slot >= 0)
 		copy_bytes(&profiles, &slots[active_slot], sizeof profiles);
-	return active_slot >= 0 || !unreadable || !vault_exists();
+}
+
+static BOOL set_aside(int slot)
+{
+	if (!bad_slot[slot])
+		return TRUE;
+	if (!vault_set_aside(slot_names[slot]))
+		return FALSE;
+	bad_slot[slot] = 0;
+	return TRUE;
+}
+
+/* FALSE leaves the app closed; nothing unreadable has been written over. */
+static BOOL open_profiles(HWND window)
+{
+	for (;;) {
+		load_profiles();
+		if (active_slot >= 0) {
+			if (bad_slot[0] || bad_slot[1])
+				MessageBoxW(window, L"One connections file could not be read, so the list may be out of date. "
+				    L"It is copied aside before it is replaced.", L"pWhelk", MB_OK | MB_ICONEXCLAMATION);
+			return TRUE;
+		}
+		if (!bad_slot[0] && !bad_slot[1])
+			return TRUE;
+		if (MessageBoxW(window, L"The saved connections could not be read. Try again?", L"pWhelk",
+		                MB_RETRYCANCEL | MB_ICONEXCLAMATION) == IDRETRY)
+			continue;
+		if (MessageBoxW(window, L"Start with an empty list? The unreadable files are copied aside first.",
+		                L"pWhelk", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+			return FALSE;
+		if (set_aside(0) && set_aside(1)) {
+			/* Both are copied, so the next start won't ask again. */
+			vault_delete(slot_names[0]);
+			vault_delete(slot_names[1]);
+			return TRUE;
+		}
+		MessageBoxW(window, L"Could not copy the unreadable files.", L"pWhelk", MB_OK | MB_ICONEXCLAMATION);
+	}
 }
 
 static BOOL save_profiles(HWND window)
@@ -79,7 +119,8 @@ static BOOL save_profiles(HWND window)
 	++profiles.generation;
 	profiles_seal(&profiles);
 	/* The previous generation stays in the other slot until this write is complete. */
-	if (vault_write(slot_names[slot], &profiles, sizeof profiles, CREATE_ALWAYS)) {
+	if (set_aside(slot) &&
+	    vault_write(slot_names[slot], &profiles, sizeof profiles, CREATE_ALWAYS)) {
 		active_slot = slot;
 		return TRUE;
 	}
@@ -212,21 +253,23 @@ static void editor_page(BOOL show_options)
 
 static BOOL read_editor(HWND dialog)
 {
-	WCHAR port[6];
-	unsigned number = 0;
+	WCHAR port[PORT_TEXT];
+	unsigned long number = 0;
 	const WCHAR *text;
 	int protocol, ending;
 
 	protocol = SendMessageW(fields[1], CB_GETCURSEL, 0, 0);
 	ending = SendMessageW(fields[6], CB_GETCURSEL, 0, 0);
-	GetWindowTextW(fields[3], port, 6);
+	GetWindowTextW(fields[3], port, PORT_TEXT);
 	for (text = port; *text >= L'0' && *text <= L'9'; ++text)
 		number = number * 10 + *text - L'0';
+	if (protocol == PROTO_SERIAL)
+		number = profile_baud_port(number);
 	GetWindowTextW(fields[2], editing.host, PROFILE_HOST);
 	GetWindowTextW(fields[0], editing.name, PROFILE_NAME);
 	if (!editing.host[0] || (!quick && !editing.name[0]) || *text ||
 	    !number || number > 65535 || protocol < 0 || ending < 0) {
-		MessageBoxW(dialog, protocol == PROTO_SERIAL ? L"Enter a COM port and baud rate. Saved connections need a name." :
+		MessageBoxW(dialog, protocol == PROTO_SERIAL ? L"Enter a COM port and a baud rate up to 57600, or 115200. Saved connections need a name." :
 		    L"Enter a host and a port from 1 to 65535. Saved connections need a name.",
 		            L"pWhelk", MB_OK | MB_ICONEXCLAMATION);
 		editor_page(FALSE);
@@ -249,8 +292,8 @@ static BOOL CALLBACK editor(HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam)
 	static const int ids[] = {
 		ID_NAME, ID_TYPE, ID_HOST, ID_PORT, ID_FOLDER, ID_USER, ID_LINE_ENDING, ID_DIAL
 	};
-	int limits[] = {PROFILE_NAME, 0, PROFILE_HOST, 6, PROFILE_GROUP, PROFILE_USER, 0, PROFILE_DIAL};
-	WCHAR port[6];
+	int limits[] = {PROFILE_NAME, 0, PROFILE_HOST, PORT_TEXT, PROFILE_GROUP, PROFILE_USER, 0, PROFILE_DIAL};
+	WCHAR port[PORT_TEXT];
 	const WCHAR *values[8];
 	int i, y, type;
 	BOOL combo;
@@ -258,7 +301,8 @@ static BOOL CALLBACK editor(HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam)
 	switch (msg) {
 	case WM_INITDIALOG:
 		SetWindowTextW(dialog, (LPCWSTR)lparam);
-		wsprintfW(port, L"%u", (unsigned)editing.port);
+		wsprintfW(port, L"%lu", editing.protocol == PROTO_SERIAL ? profile_baud(editing.port) :
+			(unsigned long)editing.port);
 		values[0] = editing.name;
 		values[2] = editing.host;
 		values[3] = port;
@@ -303,14 +347,14 @@ static BOOL CALLBACK editor(HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam)
 		case ID_TYPE:
 			if (HIWORD(wparam) == CBN_SELCHANGE) {
 				type = SendMessageW(fields[1], CB_GETCURSEL, 0, 0);
-				GetWindowTextW(fields[3], port, 6);
+				GetWindowTextW(fields[3], port, PORT_TEXT);
 				if (type == PROTO_SERIAL) {
 					SetWindowTextW(fields[3], L"9600");
 					GetWindowTextW(fields[2], editing.host, PROFILE_HOST);
 					if (!editing.host[0])
 						SetWindowTextW(fields[2], L"COM1:");
 				} else if (!port[0] || equal_text(port, L"22") || equal_text(port, L"23") ||
-				    equal_text(port, L"9600"))
+				    equal_text(port, L"9600") || equal_text(port, L"115200"))
 					SetWindowTextW(fields[3], type == PROTO_SSH ? L"22" : L"23");
 				editor_page(FALSE);
 			}
@@ -670,10 +714,8 @@ BOOL workspace_create(HWND window, HINSTANCE instance, BOOL (*open_profile)(cons
 
 	app = instance;
 	connect_profile = open_profile;
-	if (!load_profiles()) {
-		MessageBoxW(window, L"The saved connections could not be read.", L"pWhelk", MB_OK | MB_ICONEXCLAMATION);
+	if (!open_profiles(window))
 		return FALSE;
-	}
 	InitCommonControls();
 	bar = CommandBar_Create(app, window, 190);
 	status = CreateStatusWindowW(WS_CHILD | WS_VISIBLE, L"", window, 191);

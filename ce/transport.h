@@ -19,7 +19,7 @@ typedef struct Transport {
 	SOCKET socket;
 	HANDLE serial;
 	HWND window;
-	DWORD started;
+	DWORD started, connect_started;
 	unsigned short state, protocol, line_ending, port;
 	unsigned short columns, rows;
 	BOOL remote;

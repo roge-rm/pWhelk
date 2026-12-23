@@ -56,7 +56,7 @@ Login supports passwords, keyboard-interactive prompts and passphrase-protected 
 ssh-keygen -t ecdsa -b 256 -Z aes256-ctr
 ```
 
-Set a passphrase. Copy the encrypted key and its corresponding `.pub` file to the palmtop, then enter the private key's path when prompted. After a successful key login, pWhelk remembers the path for that username. Passwords, passphrases and key material are kept out of connection records.
+Set a passphrase. Copy the encrypted key and its corresponding `.pub` file to the palmtop, then enter the private key's path when prompted. Keys with more than 32 bcrypt rounds are refused, as unlocking one would take the palmtop over a minute. `ssh-keygen` uses 24 unless you pass `-a`. After a successful key login, pWhelk remembers the path for that username. Passwords, passphrases and key material are kept out of connection records.
 
 The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client offers ChaCha20-Poly1305 and AES-CTR with SHA-2 MACs.
 
@@ -68,7 +68,7 @@ The server needs ECDH P-256 and an ECDSA P-256 or RSA SHA-2 host key. The client
 - Select a saved SSH connection and use **Connection > SSH Route** to set a single SSH jump host, SOCKS5 proxy or HTTP CONNECT proxy. Proxy settings use no authentication. pWhelk checks both SSH host keys when using a jump host. If you change the saved connection's name, host, username or port, set its route again.
 - **Session > SSH Files** opens the SFTP window after login. Enter a folder path and choose **Open**. Double-tap a folder to open it. Select a file, choose **Download** and enter a new local file path. **Upload** asks for both paths. Transfers refuse to overwrite an existing file. Closing the window cancels a transfer. After a dropped connection, check the server for an incomplete upload before retrying.
 - **File > Export Connection** writes the selected profile. The file contains its name, group, protocol, host, port and line ending. Usernames, dial entries, keys, passwords, SSH routes and host trust stay on the palmtop. **Import Connection** opens the profile editor for confirmation before saving a new connection.
-- Choose **Serial**, enter the adapter's CE device name such as `COM1:` and set the baud rate. Serial uses 8N1 without hardware or software flow control. The adapter needs a CE 2.0 SH3 driver that exposes a COM port.
+- Choose **Serial**, enter the adapter's CE device name such as `COM1:` and set the baud rate, up to 115200. Serial uses 8N1 without hardware or software flow control. The adapter needs a CE 2.0 SH3 driver that exposes a COM port.
 
 ## Passphrase
 

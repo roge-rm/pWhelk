@@ -13,6 +13,25 @@ typedef struct {
 
 static Prompt *current;
 static HINSTANCE app_instance;
+static DWORD paused_at, paused_total;
+static int pauses;
+
+DWORD network_ticks(void)
+{
+	return (pauses ? paused_at : GetTickCount()) - paused_total;
+}
+
+void network_pause(void)
+{
+	if (!pauses++)
+		paused_at = GetTickCount();
+}
+
+void network_resume(void)
+{
+	if (!--pauses)
+		paused_total += GetTickCount() - paused_at;
+}
 
 void ssh_set_instance(HINSTANCE instance)
 {
@@ -105,7 +124,9 @@ static BOOL show_prompt(HWND parent, Prompt *prompt)
 	dialog->cx = 226;
 	dialog->cy = 78;
 	current = prompt;
+	network_pause();
 	result = DialogBoxIndirectParamW(app_instance, dialog, parent, dialog_proc, 0) == IDOK;
+	network_resume();
 	current = NULL;
 	return result;
 }
@@ -127,11 +148,11 @@ BOOL ssh_prompt_active(void)
 	return current != NULL;
 }
 
-int ssh_method(HWND parent, const int *choices, int count)
+int ssh_method(HWND parent, LPCWSTR label, const int *choices, int count)
 {
 	Prompt prompt;
 	prompt.title = L"SSH Login";
-	prompt.label = L"Authentication method";
+	prompt.label = label;
 	prompt.choices = choices;
 	prompt.count = count;
 	prompt.secret = FALSE;

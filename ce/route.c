@@ -68,26 +68,27 @@ static BOOL valid(RouteRecord *record)
 	       record->checksum == checksum(record);
 }
 
-static int read_slots(const Profile *profile, RouteRecord *record)
+/* Marks the slots that exist but can't be used. Returns -2 if that leaves none. */
+static int read_slots(const Profile *profile, RouteRecord *record, BOOL bad[2])
 {
 	RouteRecord data;
 	WCHAR path[88];
 	DWORD bytes;
 	int slot, chosen = -1;
-	BOOL found = FALSE;
 	unsigned short delta;
 
+	bad[0] = bad[1] = FALSE;
 	for (slot = 0; slot < 2; ++slot) {
 		if (!make_name(profile, path, slot))
 			return -2;
 		if (!vault_read(path, &data, sizeof data, &bytes)) {
 			DWORD error = GetLastError();
 			if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
-				found = TRUE;
+				bad[slot] = TRUE;
 			continue;
 		}
-		found = TRUE;
-		if (bytes == sizeof data && valid(&data)) {
+		bad[slot] = bytes != sizeof data || !valid(&data);
+		if (!bad[slot]) {
 			delta = (unsigned short)(data.generation - (chosen < 0 ? 0 : record->generation));
 			if (chosen < 0 || (delta && delta < 32768)) {
 				*record = data;
@@ -95,19 +96,20 @@ static int read_slots(const Profile *profile, RouteRecord *record)
 			}
 		}
 	}
-	return chosen < 0 && found ? -2 : chosen;
+	return chosen < 0 && (bad[0] || bad[1]) ? -2 : chosen;
 }
 
 int route_load(const Profile *profile, Route *route)
 {
 	RouteRecord record;
+	BOOL bad[2];
 	int slot;
 
 	memset(route, 0, sizeof *route);
 	route->version = 1;
 	if (profile->protocol != PROTO_SSH)
 		return 0;
-	slot = read_slots(profile, &record);
+	slot = read_slots(profile, &record, bad);
 	if (slot < 0)
 		return slot == -2 ? -1 : 0;
 	*route = record.route;
@@ -117,15 +119,23 @@ int route_load(const Profile *profile, Route *route)
 BOOL route_save(const Profile *profile, const Route *route)
 {
 	RouteRecord record;
-	WCHAR path[88];
-	int active = read_slots(profile, &record);
+	WCHAR path[88], other[88];
+	BOOL bad[2];
+	int active = read_slots(profile, &record, bad);
+	int slot = active == 0;
 
 	record.route = *route;
 	record.generation = active < 0 ? 1 : record.generation + 1;
 	record.checksum = checksum(&record);
-	if (!make_name(profile, path, active == 0))
+	if (!make_name(profile, path, slot) || !make_name(profile, other, !slot))
 		return FALSE;
-	return vault_write(path, &record, sizeof record, CREATE_ALWAYS);
+	/* Keep a copy of anything unreadable, or change nothing. */
+	if ((bad[slot] && !vault_set_aside(path)) || (bad[!slot] && !vault_set_aside(other)) ||
+	    !vault_write(path, &record, sizeof record, CREATE_ALWAYS))
+		return FALSE;
+	if (bad[!slot])
+		vault_delete(other);
+	return TRUE;
 }
 
 void route_edit(HWND window, const Profile *profile)
@@ -138,7 +148,9 @@ void route_edit(HWND window, const Profile *profile)
 		MessageBoxW(window, L"Select a saved SSH connection.", L"SSH Route", MB_OK);
 		return;
 	}
-	route_load(profile, &route);
+	if (route_load(profile, &route) < 0)
+		MessageBoxW(window, L"The saved route could not be read. It is copied aside before a new one is saved.",
+			L"SSH Route", MB_OK | MB_ICONEXCLAMATION);
 	mode[0] = '0' + route.kind;
 	mode[1] = 0;
 	if (!ssh_prompt(window, L"SSH Route", L"0 Direct, 1 SOCKS5, 2 HTTP CONNECT, 3 SSH jump",
