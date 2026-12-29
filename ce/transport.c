@@ -433,17 +433,15 @@ static void check_connect(Transport *transport)
 	result = select(0, NULL, &writable, &failed, &timeout);
 	if (result == SOCKET_ERROR) {
 		socket_error(transport, L"Could not check connection", WSAGetLastError());
-	} else if (writable.fd_count || failed.fd_count) {
+	} else if (result > 0 && failed.fd_count) {
 		error = 0;
 		length = sizeof error;
-		result = getsockopt(transport->socket, SOL_SOCKET, SO_ERROR, (char *)&error, &length);
-		if (result == SOCKET_ERROR)
+		if (getsockopt(transport->socket, SOL_SOCKET, SO_ERROR, (char *)&error, &length) == SOCKET_ERROR)
 			error = WSAGetLastError();
-		if (error || failed.fd_count)
-			connect_next(transport, error ? error : WSAECONNREFUSED);
-		else {
-			connected(transport);
-		}
+		connect_next(transport, error ? error : WSAECONNREFUSED);
+	} else if (result > 0 && writable.fd_count) {
+		/* Winsock signals success here. Some CE ROMs reject SO_ERROR on a working socket. */
+		connected(transport);
 	} else if (network_ticks() - transport->started >= CONNECT_TIMEOUT ||
 	           network_ticks() - transport->connect_started >= CONNECT_TOTAL) {
 		if (transport->address_next < transport->address_count)

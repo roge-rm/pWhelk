@@ -1,5 +1,5 @@
 #!/bin/sh
-# Extract the SH3 tools and H/PC SDK from eMbedded Visual Tools 3.0.
+# Extract the ARM and SH3 tools and H/PC SDK from eMbedded Visual Tools 3.0.
 # The paths on the discs come from pMail's CE toolchain setup.
 set -eu
 
@@ -33,9 +33,11 @@ disc EMBEDVT3_CD1.iso f8a5f476a91df61be714e697fa401af8123cd1a8ac40adfafb20d3318c
 disc EMBEDVT3_CD2.iso 52e25aa6e98004fbbf4a05c933bce75c96652eefd4d94a5113583e777e7211a3
 
 mkdir -p "$tools"
+7z x -y -o"$tools" "$media/EMBEDVT3_CD1.iso" 'WCE/WCE300/BIN/*' >/dev/null
+7z x -y -o"$tools" "$media/EMBEDVT3_CD2.iso" 'POCKTSDK/PROGRAM FILES/LIB/ARM/*' 'POCKTSDK/PROGRAM FILES/INCLUDE/*' >/dev/null
 7z x -y -o"$tools/cd1" "$media/EMBEDVT3_CD1.iso" 'WCE/WCE200/*' >/dev/null
 7z e -y -o"$tools/cd1/WCE/WCE200/BIN" "$media/EMBEDVT3_CD1.iso" OS/SYSTEM/MSVCP50.DLL >/dev/null
 7z x -y -o"$tools/cd2" "$media/EMBEDVT3_CD2.iso" 'HPC30SDK/INCLUDE/*' 'HPC30SDK/APPINST/*' >/dev/null
 
 WINEPREFIX=$prefix WINEDEBUG=-all wineboot -i
-printf 'Windows CE SH3 tools installed in %s\n' "$prefix"
+printf 'Windows CE ARM and SH3 tools installed in %s\n' "$prefix"

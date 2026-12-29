@@ -124,7 +124,7 @@ static void forward_connect_remote(Forward *forward)
 
 int forward_pump(Forward *forward, LIBSSH2_SESSION *session, BOOL *held)
 {
-	int result, error, size;
+	int result;
 	const char *host;
 
 	*held = FALSE;
@@ -213,11 +213,8 @@ int forward_pump(Forward *forward, LIBSSH2_SESSION *session, BOOL *held)
 		result = forward_ready(forward->peer, TRUE);
 		if (forward->stopping || result < 0 || network_ticks() - forward->started >= OPEN_TIMEOUT)
 			forward->state = F_CLOSE;
-		else if (result) {
-			size = sizeof error;
-			forward->state = !getsockopt(forward->peer, SOL_SOCKET, SO_ERROR, (char *)&error, &size) && !error ?
-				F_RELAY : F_CLOSE;
-		}
+		else if (result)
+			forward->state = F_RELAY;
 		break;
 	case F_RELAY:
 		forward_relay(forward, session, held);

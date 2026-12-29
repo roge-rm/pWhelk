@@ -31,9 +31,11 @@ def serve_ready(daemon, port):
     raise RuntimeError('OpenSSH did not listen on the test port')
 
 
-def launch_guest(frond, session, run, card):
+def launch_guest(frond, session, run, card, timed):
     emu = runner.CeEmu(frond, session, run, extra=['--serial', 'modem'])
     try:
+        if timed:
+            emu.must('speed', 'original')
         desktop = emu.until(runner.ce_desktop, 'desktop', 90)
         emu.must('cf-insert', str(card))
         time.sleep(2)
@@ -95,12 +97,14 @@ class PrivateProxy(socketserver.BaseRequestHandler):
                     (target if source is self.request else self.request).sendall(data)
 
 
-def sign_in(emu, password):
+def sign_in(emu, password, rounds):
     emu.keys('left', 'enter')
     time.sleep(3)
     emu.shot('identity-dialog.png')
     emu.type('\\storage card\\client.key')
     emu.keys('enter')
+    if rounds > 32:
+        return
     time.sleep(3)
     emu.shot('passphrase-dialog.png')
     emu.type(password)
@@ -136,6 +140,7 @@ def main():
     cases.add_argument('--changed', action='store_true')
     cases.add_argument('--tools', action='store_true')
     cases.add_argument('--route', choices=('http', 'socks', 'jump'))
+    cases.add_argument('--rounds', type=int, choices=(4, 24, 32, 100), default=4)
     parser.add_argument('--binary', type=pathlib.Path, default=pathlib.Path('build/ce/ce-network-test.exe'))
     parser.add_argument('--output', type=pathlib.Path, default=pathlib.Path('build/ssh'))
     args = parser.parse_args()
@@ -148,7 +153,7 @@ def main():
         subprocess.run(['ssh-keygen', '-q', '-t', 'ecdsa', '-b', '256', '-N', '', '-f', key], check=True)
         identity = run / 'client.key'
         password = 'pw' + secrets.token_hex(6)
-        subprocess.run(['ssh-keygen', '-q', '-t', 'ecdsa', '-b', '256', '-a', '4',
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ecdsa', '-b', '256', '-a', str(args.rounds),
                         '-N', password, '-f', identity], check=True)
         with socket.socket() as reserved:
             reserved.bind(('127.0.0.1', 0))
@@ -215,7 +220,7 @@ def main():
             daemon = subprocess.Popen(['/usr/sbin/sshd', '-D', '-e', '-f', config], stderr=log)
             try:
                 serve_ready(daemon, port)
-                emu = launch_guest(frond, session, run, card)
+                emu = launch_guest(frond, session, run, card, args.rounds in (24, 32))
                 try:
                     for _ in range(180):
                         if 'remote software version libssh2' in (out / 'client-sshd.log').read_text():
@@ -228,7 +233,8 @@ def main():
                     if args.changed:
                         emu.keys('enter')
                     else:
-                        sign_in(emu, password)
+                        sign_in(emu, password, args.rounds)
+                        submitted = time.monotonic()
                         if args.route == 'jump':
                             from PIL import Image
 
@@ -258,6 +264,9 @@ def main():
                             emu.keys('enter')
                     emu.until(lambda im: 3800 < runner.ce_dark(im, (150, 26, 640, 210)) < 8000,
                               'SSH client result', 150)
+                    if not args.changed and args.rounds in (24, 32):
+                        print(f'{args.rounds} rounds, passphrase submission to result: '
+                              f'{time.monotonic() - submitted:.1f} s wall time')
                     emu.shot('result-dialog.png')
                 finally:
                     for name in ('host-key.png', 'identity-dialog.png', 'passphrase-dialog.png', 'jump-target.png', 'result-dialog.png', 'ce-fail.png'):
@@ -279,6 +288,10 @@ def main():
                     emu.quit()
                 expected = ('Changed host key rejected before SSH login.' if args.changed
                             else 'SSH login, shell I/O and PTY resize passed.')
+                if args.rounds > 32:
+                    expected = 'Key has too many rounds'
+                    if 'Accepted publickey' in (out / 'client-sshd.log').read_text():
+                        raise RuntimeError('Guest authenticated with an over-limit key')
                 if args.tools:
                     expected = 'Network test passed.'
                     if reverse_result != [True]:
@@ -289,6 +302,8 @@ def main():
                     raise RuntimeError('Guest started authentication after a changed host key')
                 if expected not in output:
                     raise RuntimeError('SSH transport did not finish the shell test')
+                if args.rounds > 32:
+                    print('Over-limit key rejected before login.')
             finally:
                 daemon.terminate()
                 daemon.wait(timeout=5)

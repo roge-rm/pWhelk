@@ -1,8 +1,6 @@
 # pWhelk
 
-pWhelk is a port of [Whelk](https://github.com/roge-rm/Whelk) for the HP 360LX. It runs on Windows CE 2.0 on SH3.
-
-Save a connection and press Enter to open a shell or a serial console. The window uses the same Windows CE menus and lists as pMail.
+pWhelk is a port of [Whelk](https://github.com/roge-rm/Whelk) for Windows CE, Windows Mobile and Palm OS 5. It connects over SSH, Telnet and Raw TCP. The Windows builds also support serial consoles.
 
 <img src="screenshots/connections.png" alt="Connection list and command bar in pWhelk" width="640">
 
@@ -10,21 +8,36 @@ Save a connection and press Enter to open a shell or a serial console. The windo
 
 ## Quick start
 
-1. Download the SH3 CAB or portable ZIP from the [PDA downloads page](https://hunke.ws/pda/) or [GitHub Releases](https://github.com/roge-rm/pWhelk/releases/latest).
-2. [Install](#install) it on the palmtop.
-3. [Save a connection](#connect), select it and press Enter. For SSH, [make a seed](#ssh) first.
+1. Download the package for your device from the [PDA downloads page](https://hunke.ws/pda/#pwhelk) or [GitHub Releases](https://github.com/roge-rm/pWhelk/releases/latest).
+2. [Install](#install) the Windows CAB or Palm PRC. The ZIPs include the tools to set up SSH.
+3. On Windows, [save a connection](#connect), select it and press Enter. For SSH, [make a seed](#ssh) first. On Palm, follow the [Palm setup](#palm-os-5).
 
 ## Supported devices
 
 | Platform | Device |
 | --- | --- |
 | Windows CE 2.0 (SH3) | HP 360LX |
+| Handheld PC ARM | HP Jornada 720 and 728 (CE 3.0), 820 (CE 2.11) |
+| Windows Mobile ARM | Pocket PC 2003 to Windows Mobile 6.5 with a touch screen |
+| Palm OS 5 ARM | Palm T\|X |
 
-I've tested it in Frond's 360LX so far.
+I’ve run pWhelk in Frond on the 360LX, Jornada 720, 728 and 820, Windows Mobile 6 and 6.1 and Palm T|X. SSH login passed on the 360LX, Jornada 720, Windows Mobile 6 and Palm T|X. On the 728 and 820 I checked launching the app and saving connections. Other Windows Mobile versions still need testing.
 
 ## Install
 
-Copy the CAB to the palmtop or its storage card and open it from Explorer. Accept the default installation folder, then launch pWhelk from Start > Programs. For an upgrade, close pWhelk before opening the new CAB.
+### Palm OS 5
+
+Install `pWhelk-os5.prc` with HotSync. For SSH, run `python3 palm-seed.py pWhelkSeed.pdb` from the extracted ZIP or `python3 tools/palm-seed.py pWhelkSeed.pdb` from the source on a trusted computer. Install that database once on one Palm and remove the transfer copy. Keep it out of backups. pWhelk updates the seed before connecting. After a restore, replace the database with a freshly generated one.
+
+Choose SSH, Telnet or TCP, enter the host and port and tap Connect. For SSH, enter your username first. Compare the fingerprint with the one from the server administrator every time. Tap Accept if it matches, enter your password and tap Enter. Tap Close to disconnect.
+
+Palm runs one session at a time. It supports SSH passwords of up to 95 ASCII characters. Saved profiles, the vault, key login, forwards, file transfers and serial connections are available on Windows only.
+
+### Windows CE and Windows Mobile
+
+Use the `sh3` CAB for the 360LX, `hpcarm` for the Jornadas and `mobile` for Pocket PC. The connection and file tools below are for the Windows builds.
+
+Copy the CAB to the palmtop or its storage card and open it from Explorer. Accept the default installation folder, then launch pWhelk from Start > Programs. For an upgrade, close pWhelk before opening the new CAB. Windows Mobile may warn that the CAB was made for an older version.
 
 If Remove Programs lists `pWhelk pWhelk` from an older CAB, remove that entry before installing the new CAB. Your saved connections stay in `\pWhelk`.
 
@@ -40,9 +53,11 @@ Connections and settings live in `\pWhelk`. The app keeps two generations of the
 
 The current build opens up to four SSH, Telnet or Raw TCP sessions using hostnames or IPv4 addresses. Use Session > Connections to leave a session open and return to the connection list. Use the Sessions menu or Ctrl+Tab to switch between sessions. Session > Disconnect cancels a pending connection or closes an open one. Choose Session > Reconnect to open it again.
 
-If you already have a network connection, leave Dial entry blank. To dial from pWhelk, make the entry in Remote Networking and type its name under Options in the saved connection. pWhelk shares a dialled link between its sessions and hangs it up when the last one disconnects. A link already connected by Remote Networking stays up.
+Windows Mobile uses Connection Manager. Tap the keyboard icon to type. The terminal has buttons for Ctrl, Esc, Tab and the arrow keys. Tap Ctrl before the key you want to send.
 
-The terminal sends keys as you type. Telnet offers VT100 and reports the window size when requested. Set the Enter key's line ending under Options in the saved connection. Shift+Page Up and Shift+Page Down move through scrollback. Drag to select text, then use Edit > Copy or Ctrl+Shift+C. Paste with Ctrl+Shift+V.
+On a Handheld PC, if you already have a network connection, leave Dial entry blank. To dial from pWhelk, make the entry in Remote Networking and type its name under Options in the saved connection. pWhelk shares a dialled link between its sessions and hangs it up when the last one disconnects. A link already connected by Remote Networking stays up.
+
+The terminal sends keys as you type. Telnet offers VT100 and reports the window size when requested. Set the Enter key's line ending under Options in the saved connection. Shift+Page Up and Shift+Page Down move through scrollback. Drag to select text, then use Edit > Copy or Ctrl+Shift+C. Paste up to 16,384 characters with Ctrl+Shift+V. Disconnecting cancels the rest of a paste.
 
 ## SSH
 
@@ -82,6 +97,22 @@ Connection exports, session logs and files you download through SFTP are ordinar
 
 ## Screenshots
 
+| Jornada 720 | HP 360LX |
+| --- | --- |
+| <img src="screenshots/jornada.png" alt="New SSH connection on the Jornada 720" width="640"> | <img src="screenshots/360lx.png" alt="SSH profile on the 360LX" width="640"> |
+
+| Jornada 728 | Jornada 820 |
+| --- | --- |
+| <img src="screenshots/jornada728.png" alt="New connection on a Jornada 728" width="640"> | <img src="screenshots/jornada820.png" alt="Saved profile on a Jornada 820" width="640"> |
+
+| Windows Mobile 6 | Telnet and touch keys | Windows Mobile 6.1 |
+| --- | --- | --- |
+| <img src="screenshots/mobile.png" alt="Saved SSH connection" width="240"> | <img src="screenshots/mobile-terminal.png" alt="Telnet session with touch keys" width="240"> | <img src="screenshots/mobile-vga.png" alt="File menu on a VGA screen" width="240"> |
+
+| Palm T&#124;X | Palm SSH session |
+| --- | --- |
+| <img src="screenshots/palm.png" alt="Connection settings" width="240"> | <img src="screenshots/palm-ssh.png" alt="Local SSH test in Frond" width="240"> |
+
 | File menu | A Telnet session in Frond |
 | --- | --- |
 | <img src="screenshots/file-menu.png" alt="File menu in pWhelk" width="640"> | <img src="screenshots/telnet.png" alt="A Telnet session in Frond" width="640"> |
@@ -92,9 +123,9 @@ Connection exports, session logs and files you download through SFTP are ordinar
 
 ## Build from source
 
-On Linux, install Wine with 32-bit support, GNU Make, GCC, Python 3, curl and 7-Zip. Set up the WCE200 SH3 compiler and H/PC 2000 SDK once.
+On Linux, install Wine with 32-bit support, GNU Make, GCC, Python 3, curl and 7-Zip. Set up the SH3 and ARM compilers and SDKs once.
 
-### Build the reader
+### Build for Windows CE and Windows Mobile
 
 ```sh
 heavy build make ce-toolchain
@@ -115,6 +146,18 @@ heavy build make packages
 
 This makes the CAB and portable ZIP in `build/ce`. The CAB uses CabWiz from the H/PC 2000 SDK.
 
+For the ARM builds, add `CE_TARGET=hpcarm` or `CE_TARGET=mobile` to the make command. The packages go in `build/hpcarm` and `build/mobile`. Both ARM builds import functions by name.
+
+### Build for Palm OS 5
+
+Install prc-tools for 68k and ARM, PilRC and the Palm OS 4 SDK headers. Set `PALMOS` to the SDK include directory.
+
+```sh
+heavy build make -f palm.mk PALMOS=/path/to/sdk-4/include portable
+```
+
+The PRC in `build/os5` includes the 68k forms and an ARM module for the terminal, Telnet and SSH.
+
 ### Check and test
 
 Run the PE header and import checks with `heavy build make check-ce`. The focused host targets are `test-telnet`, `test-profiles`, `test-terminal`, `test-advanced-tools` and `test-vault-crypto`.
@@ -123,4 +166,10 @@ For the Frond tests, save a 360LX session after the Windows CE setup wizard. Pas
 
 Build the networking test with `heavy build make ce-network-test`. Run `python3 tools/ce-network-frond.py --case raw` or use `--case telnet`. The tests use Frond's modem and loopback peers. The `--case simultaneous` option exercises two sockets on the same PPP link. Use `--case serial` for the emulated COM1 modem.
 
+For the Jornada 720, build the test with `heavy build make CE_TARGET=hpcarm ce-network-test`. Run `python3 tools/ce-network-frond.py --jornada --case raw --session PATH` with a session saved at the desktop.
+
+For Windows Mobile, build the test with `heavy build make CE_TARGET=mobile ce-network-test`. Run `python3 tools/ce-network-frond.py --mobile --case simultaneous --session PATH` with a Windows Mobile session set up for Wi-Fi.
+
 Use `python3 tools/ssh-client-frond.py --tools` for SSH forwarding and SFTP, or `--route http`, `--route socks` and `--route jump` for the SSH route fixtures. Pass the same Frond and session options to these scripts.
+
+For the 360LX key login checks, run `python3 tools/ssh-client-frond.py --rounds 24` or use `--rounds 32`. The test reports elapsed time in Frond from sending the passphrase to the result. Use `--rounds 100` to check the app refuses the key.

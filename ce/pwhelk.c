@@ -1,3 +1,6 @@
+#ifdef PW_MOBILE
+#include "mobile.h"
+#endif
 #include <windows.h>
 #include <commctrl.h>
 #include "terminal.h"
@@ -57,6 +60,11 @@ typedef struct Session {
 
 static Session sessions[SESSION_LIMIT];
 static Session *active;
+#ifdef PW_MOBILE
+#define TOUCH_BASE 800
+static HWND touch[7];
+static BOOL ctrl_next;
+#endif
 static HWND main_window, terminal_window, command_bar, status_bar;
 static HMENU session_menu;
 static HINSTANCE app_instance;
@@ -126,7 +134,20 @@ static void show_session(Session *session)
 	}
 	active = session;
 	workspace_show(!visible);
+#ifdef PW_MOBILE
+	{
+		int i;
+		ctrl_next = FALSE;
+		SendMessageW(touch[0], BM_SETCHECK, 0, 0);
+		for (i = 0; i < 7; ++i)
+			ShowWindow(touch[i], command);
+		ShowWindow(command_bar, command);
+		if (visible)
+			wm_fit(main_window, command_bar);
+	}
+#else
 	CommandBar_Show(command_bar, visible);
+#endif
 	ShowWindow(terminal_window, command);
 	ShowWindow(status_bar, command);
 	session_menu_update();
@@ -328,7 +349,17 @@ static unsigned render_style(const TermCell *line, int col, int row, int cursor_
 
 static void paint_terminal(HWND window)
 {
-	static const COLORREF grey[] = {RGB(0, 0, 0), RGB(85, 85, 85), RGB(170, 170, 170), RGB(255, 255, 255)};
+#ifdef PW_COLOUR
+	static const COLORREF palette[] = {
+		RGB(0,0,0), RGB(180,0,0), RGB(0,160,0), RGB(175,145,0),
+		RGB(40,75,200), RGB(170,0,170), RGB(0,160,160), RGB(205,205,205),
+		RGB(110,110,110), RGB(255,75,75), RGB(0,255,0), RGB(255,255,0),
+		RGB(95,140,255), RGB(255,0,255), RGB(0,255,255), RGB(255,255,255)
+	};
+#else
+	static const unsigned char shade[] = {0,1,2,3,1,2,2,3,1,2,3,3,2,3,3,3};
+	static const COLORREF palette[] = {RGB(0, 0, 0), RGB(85, 85, 85), RGB(170, 170, 170), RGB(255, 255, 255)};
+#endif
 	PAINTSTRUCT paint;
 	RECT area;
 	HDC dc;
@@ -362,22 +393,29 @@ static void paint_terminal(HWND window)
 				area.right = end * cell_width;
 				if (area.right <= paint.rcPaint.left || area.left >= paint.rcPaint.right)
 					continue;
-				fg = style & 3;
-				bg = (style >> 2) & 3;
+				fg = style & 15;
+				bg = (style >> 4) & 15;
+#ifdef PW_COLOUR
+				if (style & TERM_BOLD)
+					fg |= 8;
+#else
+				fg = shade[fg];
+				bg = shade[bg];
 				if ((style & TERM_BOLD) && fg < 3)
 					++fg;
+#endif
 				if (style & TERM_REVERSE) {
 					int swap = fg;
 					fg = bg;
 					bg = swap;
 				}
-				SetTextColor(dc, grey[fg]);
-				SetBkColor(dc, grey[bg]);
+				SetTextColor(dc, palette[fg]);
+				SetBkColor(dc, palette[bg]);
 				ExtTextOutW(dc, area.left, area.top, ETO_OPAQUE | ETO_CLIPPED,
 					&area, glyphs, end - col, NULL);
 				if (style & TERM_UNDERLINE) {
 					area.top = area.bottom - 1;
-					SetBkColor(dc, grey[fg]);
+					SetBkColor(dc, palette[fg]);
 					ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &area, NULL, 0, NULL);
 					area.top = area.bottom - cell_height;
 				}
@@ -783,6 +821,16 @@ static LRESULT CALLBACK view_proc(HWND window, UINT message, WPARAM wparam, LPAR
 		return 0;
 	case WM_CHAR:
 		if (active) {
+#ifdef PW_MOBILE
+			if (ctrl_next) {
+				if (wparam >= 'a' && wparam <= 'z')
+					wparam -= 'a' - 'A';
+				if ((wparam >= '@' && wparam <= '_') || wparam == ' ')
+					wparam &= 31;
+				ctrl_next = FALSE;
+				SendMessageW(touch[0], BM_SETCHECK, 0, 0);
+			}
+#endif
 			count = session_utf8(&active->high,
 				(unsigned short)(wparam == '\r' ? 0 : wparam), bytes);
 			if (wparam == '\r')
@@ -826,11 +874,15 @@ static BOOL create_session_controls(HWND window, HINSTANCE instance)
 	view_class.lpszClassName = L"pWhelkTerminal";
 	if (!RegisterClassW(&view_class))
 		return FALSE;
+#ifndef PW_MOBILE
 	command_bar = CommandBar_Create(instance, window, 601);
+	if (!command_bar)
+		return FALSE;
+#endif
 	status_bar = CreateStatusWindowW(WS_CHILD, L"", window, 602);
 	terminal_window = CreateWindowExW(0, view_class.lpszClassName, L"", WS_CHILD,
 		0, 0, 0, 0, window, NULL, instance, NULL);
-	if (!command_bar || !status_bar || !terminal_window)
+	if (!status_bar || !terminal_window)
 		return FALSE;
 	menu = CreateMenu();
 	session_menu = CreatePopupMenu();
@@ -838,9 +890,18 @@ static BOOL create_session_controls(HWND window, HINSTANCE instance)
 	forwarding = CreatePopupMenu();
 	if (!menu || !session_menu || !edit || !forwarding)
 		return FALSE;
+#ifdef PW_MOBILE
+	AppendMenuW(menu, MF_POPUP | MF_STRING, (UINT)session_menu, L"Session");
+	AppendMenuW(menu, MF_POPUP | MF_STRING, (UINT)edit, L"Edit");
+#else
 	AppendMenuW(menu, MF_POPUP | MF_STRING, (UINT)session_menu, L"&Session");
 	AppendMenuW(menu, MF_POPUP | MF_STRING, (UINT)edit, L"&Edit");
+#endif
+#ifdef PW_MOBILE
+	AppendMenuW(edit, MF_POPUP | MF_STRING, (UINT)forwarding, L"&Forwarding");
+#else
 	AppendMenuW(menu, MF_POPUP | MF_STRING, (UINT)forwarding, L"&Forwarding");
+#endif
 	AppendMenuW(forwarding, MF_STRING, ID_LOCAL_FORWARD, L"&Local Forward...");
 	AppendMenuW(forwarding, MF_STRING, ID_REMOTE_FORWARD, L"&Remote Forward...");
 	AppendMenuW(forwarding, MF_STRING, ID_SOCKS_FORWARD, L"&SOCKS Proxy...");
@@ -854,20 +915,37 @@ static BOOL create_session_controls(HWND window, HINSTANCE instance)
 	AppendMenuW(session_menu, MF_STRING, ID_LOG, L"Start &Log...");
 	AppendMenuW(session_menu, MF_STRING, ID_STOP_LOG, L"Stop Lo&g");
 	AppendMenuW(session_menu, MF_SEPARATOR, 0, NULL);
-	AppendMenuW(edit, MF_STRING, ID_COPY, L"&Copy\tCtrl+Shift+C");
-	AppendMenuW(edit, MF_STRING, ID_PASTE, L"&Paste\tCtrl+Shift+V");
-	AppendMenuW(edit, MF_STRING, ID_FIND, L"&Find...\tCtrl+Shift+F");
+	AppendMenuW(edit, MF_STRING, ID_COPY, L"&Copy" MENU_KEY(L"Ctrl+Shift+C"));
+	AppendMenuW(edit, MF_STRING, ID_PASTE, L"&Paste" MENU_KEY(L"Ctrl+Shift+V"));
+	AppendMenuW(edit, MF_STRING, ID_FIND, L"&Find..." MENU_KEY(L"Ctrl+Shift+F"));
 	AppendMenuW(edit, MF_STRING, ID_FIND_PREVIOUS, L"Find Pre&vious");
 	AppendMenuW(edit, MF_STRING, ID_SNIPPET_SAVE, L"Save &Snippet...");
 	AppendMenuW(edit, MF_STRING, ID_SNIPPET_SEND, L"Type &Snippet...");
 	AppendMenuW(edit, MF_STRING, ID_SNIPPET_DELETE, L"&Delete Snippet...");
 	AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
-	AppendMenuW(edit, MF_STRING, ID_SCROLL_BACK, L"Page &Up\tShift+PgUp");
-	AppendMenuW(edit, MF_STRING, ID_SCROLL_FORWARD, L"Page &Down\tShift+PgDn");
+	AppendMenuW(edit, MF_STRING, ID_SCROLL_BACK, L"Page &Up" MENU_KEY(L"Shift+PgUp"));
+	AppendMenuW(edit, MF_STRING, ID_SCROLL_FORWARD, L"Page &Down" MENU_KEY(L"Shift+PgDn"));
+#ifdef PW_MOBILE
+	{
+		static const WCHAR *const key[] = {L"Ctrl", L"Esc", L"Tab", L"Left", L"Up", L"Down", L"Right"};
+		command_bar = wm_bar(window, menu);
+		if (!command_bar)
+			return FALSE;
+		for (index = 0; index < 7; ++index) {
+			touch[index] = CreateWindowExW(0, L"BUTTON", key[index],
+				WS_CHILD | (index ? BS_PUSHBUTTON : BS_AUTOCHECKBOX | BS_PUSHLIKE),
+				0, 0, 0, 0, window, (HMENU)(TOUCH_BASE + index), instance, NULL);
+			if (!touch[index])
+				return FALSE;
+		}
+	}
+	font.lfHeight = -WM_S(10);
+#else
 	if (!CommandBar_InsertMenubarEx(command_bar, NULL, (LPTSTR)menu, 0) ||
 	    !CommandBar_AddAdornments(command_bar, 0, 0))
 		return FALSE;
 	font.lfHeight = -10;
+#endif
 	font.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
 	for (index = 0; index < sizeof face / sizeof *face; ++index)
 		font.lfFaceName[index] = face[index];
@@ -890,13 +968,26 @@ static BOOL create_session_controls(HWND window, HINSTANCE instance)
 
 static void layout_controls(int width, int height)
 {
-	int index, top = CommandBar_Height(command_bar);
+	int index, top = 0;
 	RECT status;
+#ifndef PW_MOBILE
+	top = CommandBar_Height(command_bar);
+#endif
 
 	workspace_layout(width, height);
 	SendMessageW(status_bar, WM_SIZE, 0, 0);
 	GetClientRect(status_bar, &status);
 	height = bound(height - top - status.bottom, 1, height);
+#ifdef PW_MOBILE
+	height = bound(height - WM_S(24), 1, height);
+	for (index = 0; index < 7; ++index) {
+		/* Leave more room for Down and Right on a 240 pixel screen. */
+		static const int edge[] = {0, 14, 27, 40, 54, 65, 83, 100};
+		int x = width * edge[index] / 100;
+		MoveWindow(touch[index], x, height,
+			width * edge[index + 1] / 100 - x, WM_S(24), TRUE);
+	}
+#endif
 	MoveWindow(terminal_window, 0, top, width, height, TRUE);
 	columns = bound(cells_fit(width, cell_width), 1, TERM_COLS);
 	rows = bound(cells_fit(height, cell_height), 1, TERM_ROWS);
@@ -986,6 +1077,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 		main_window = window;
 		app_instance = ((CREATESTRUCTW *)lparam)->hInstance;
 		return 0;
+#ifdef PW_MOBILE
+	case WM_ACTIVATE:
+	case WM_SETTINGCHANGE:
+		wm_shell_msg(window, message, wparam, lparam);
+		break;
+#endif
 	case WM_SIZE:
 		if (terminal_font && LOWORD(lparam) >= 200 && HIWORD(lparam) >= 70)
 			layout_controls(LOWORD(lparam), HIWORD(lparam));
@@ -999,6 +1096,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 	case WM_COMMAND:
 		if (polling_sessions || vault_options_active())
 			return 0;
+#ifdef PW_MOBILE
+		index = LOWORD(wparam) - TOUCH_BASE;
+		if (active && index >= 0 && index < 7) {
+			static const int arrow[] = {VK_LEFT, VK_UP, VK_DOWN, VK_RIGHT};
+			SetFocus(terminal_window);
+			if (!index)
+				ctrl_next = SendMessageW(touch[0], BM_GETCHECK, 0, 0) == BST_CHECKED;
+			else if (index <= 2)
+				SendMessageW(terminal_window, WM_CHAR, index == 1 ? 27 : '\t', 0);
+			else
+				terminal_key(arrow[index - 3]);
+			return 0;
+		}
+#endif
 		if (session_command(LOWORD(wparam)) || workspace_command(window, wparam))
 			return 0;
 		break;
@@ -1047,6 +1158,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		SetForegroundWindow(window);
 		return 0;
 	}
+#ifdef PW_MOBILE
+	wm_init(instance);
+#endif
 	ssh_set_instance(instance);
 	if (!vault_acquire()) {
 		MessageBoxW(NULL, L"Could not open the pWhelk data folder.", L"pWhelk", MB_OK | MB_ICONEXCLAMATION);

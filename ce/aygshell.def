@@ -1,0 +1,6 @@
+LIBRARY AYGSHELL
+EXPORTS
+    SHCreateMenuBar
+    SHHandleWMActivate
+    SHHandleWMSettingChange
+    SHInitDialog

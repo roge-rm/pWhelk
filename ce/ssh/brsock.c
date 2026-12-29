@@ -11,12 +11,15 @@ int forward_ready(SOCKET socket, BOOL writing)
 {
 	fd_set set, errors;
 	struct timeval timeout;
+	int result;
 
 	set.fd_count = errors.fd_count = 1;
 	set.fd_array[0] = errors.fd_array[0] = socket;
 	timeout.tv_sec = timeout.tv_usec = 0;
-	if (select(0, writing ? NULL : &set, writing ? &set : NULL, &errors, &timeout) == SOCKET_ERROR ||
-	    errors.fd_count)
+	result = select(0, writing ? NULL : &set, writing ? &set : NULL, &errors, &timeout);
+	if (result <= 0)
+		return result;
+	if (errors.fd_count)
 		return -1;
 	return set.fd_count ? 1 : 0;
 }

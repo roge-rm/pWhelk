@@ -1,3 +1,6 @@
+#ifdef PW_MOBILE
+#include "../mobile.h"
+#endif
 #include <windows.h>
 #include "client.h"
 #include "dialog.h"
@@ -117,13 +120,46 @@ static void operation(HWND dialog, int id)
 	}
 }
 
+#ifdef PW_MOBILE
+static void file_layout(HWND d)
+{
+	RECT r;
+	int m = WM_S(4), h = WM_S(24), y = h + 2*m, list;
+	GetClientRect(d, &r);
+	r.right -= GetSystemMetrics(SM_CXVSCROLL);
+	list = r.bottom - 3*h - 6*m;
+	if (list < WM_S(64))
+		list = WM_S(64);
+	MoveWindow(GetDlgItem(d, PATH_FIELD), m, m, r.right - WM_S(54) - 3*m, h, TRUE);
+	MoveWindow(GetDlgItem(d, OPEN_FOLDER), r.right - WM_S(54) - m, m, WM_S(54), h, TRUE);
+	MoveWindow(GetDlgItem(d, FILE_LIST), m, y, r.right - 2*m, list, TRUE);
+	y += list + m;
+	MoveWindow(GetDlgItem(d, STATUS), m, y, r.right - 2*m, h, TRUE);
+	y += h + m;
+	MoveWindow(GetDlgItem(d, DOWNLOAD_FILE), m, y, r.right * 40 / 100 - m, h, TRUE);
+	MoveWindow(GetDlgItem(d, UPLOAD_FILE), r.right * 40 / 100, y, r.right / 3, h, TRUE);
+	MoveWindow(GetDlgItem(d, IDCANCEL), r.right * 74 / 100, y, r.right / 4, h, TRUE);
+	wm_scroll_set(d, y + h + m);
+}
+#endif
+
 static BOOL CALLBACK file_dialog(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
 {
 	SshClient *ssh;
 	UINT command;
 
 	(void)lparam;
+#ifdef PW_MOBILE
+	if (wm_dialog_msg(dialog, message, wparam, lparam))
+		return TRUE;
+#endif
 	switch (message) {
+#ifdef PW_MOBILE
+	case WM_SIZE:
+		if (GetDlgItem(dialog, IDCANCEL))
+			file_layout(dialog);
+		return FALSE;
+#endif
 	case WM_INITDIALOG:
 		SetWindowTextW(dialog, L"SSH Files");
 		if (!control(dialog, L"EDIT", L".", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, PATH_FIELD, 8, 8, 316, 21) ||
@@ -138,6 +174,9 @@ static BOOL CALLBACK file_dialog(HWND dialog, UINT message, WPARAM wparam, LPARA
 			return TRUE;
 		}
 		SendMessageW(GetDlgItem(dialog, PATH_FIELD), EM_LIMITTEXT, 255, 0);
+#ifdef PW_MOBILE
+		file_layout(dialog);
+#endif
 		operation(dialog, OPEN_FOLDER);
 		return TRUE;
 	case WM_TIMER:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the executable target and its ROM ordinal imports."""
+"""Check the executable target and its ROM imports."""
 
 import re
 import struct
@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 
-def check(image_path, definitions):
+def check(image_path, definitions, arm=False, mobile=False):
     data = image_path.read_bytes()
 
     def read(fmt, offset):
@@ -24,8 +24,11 @@ def check(image_path, definitions):
     magic, = read("H", optional)
     version = read("HH", optional + 48)
     subsystem, = read("H", optional + 68)
-    if (machine, magic, version, subsystem) != (0x1a2, 0x10b, (2, 0), 9):
-        raise ValueError("expected SH3 PE32, Windows CE 2.0 GUI subsystem")
+    expected = (0x1c0, (2, 11)) if arm else (0x1a2, (2, 0))
+    if mobile:
+        expected = (0x1c0, (4, 20))
+    if (machine, version) != expected or magic != 0x10b or subsystem != 9:
+        raise ValueError("wrong processor, PE format or Windows CE subsystem")
 
     section_table = optional + optional_size
     sections = [read("IIII", section_table + 40 * index + 8)
@@ -42,6 +45,14 @@ def check(image_path, definitions):
                            re.findall(r"@(\d+)\s+NONAME\s*$", path.read_text(), re.M)}
         for path in definitions
     }
+    if arm:
+        allowed = {path.stem.lower(): set(re.findall(r"^\s*(\w+)\s+@", path.read_text(), re.M))
+                   for path in definitions}
+        allowed["coredll"].update(Path(__file__).resolve().parents[1].joinpath("ce/arm-runtime.def").read_text().split())
+    if mobile:
+        ce = Path(__file__).resolve().parents[1] / "ce"
+        allowed["coredll"].update((ce / "mobile-runtime.def").read_text().split())
+        allowed["aygshell"] = set((ce / "aygshell.def").read_text().split()[3:])
     rva, = read("I", optional + 104)
     descriptor = offset_of(rva)
     checked = 0
@@ -60,16 +71,27 @@ def check(image_path, definitions):
             if not entry:
                 break
             ordinal = entry & 0xffff
-            if entry != (0x80000000 | ordinal) or ordinal not in allowed[library]:
+            if arm:
+                start = offset_of(entry) + 2
+                symbol = data[start:data.index(0, start)].decode("ascii")
+                if symbol not in allowed[library]:
+                    raise ValueError(f"unexpected import {symbol} from {dll}")
+            elif entry != (0x80000000 | ordinal) or ordinal not in allowed[library]:
                 raise ValueError(f"invalid ordinal import {entry:#x} from {dll}")
             checked += 1
             slot += 4
         descriptor += 20
-    print(f"{image_path}: Windows CE 2.0 SH3, {checked} ROM ordinal imports checked")
+    target = "Windows CE 2.11 ARM" if arm else "Windows CE 2.0 SH3"
+    if mobile:
+        target = "Windows CE 4.20 ARM"
+    print(f"{image_path}: {target}, {checked} ROM imports checked")
 
 
 if __name__ == "__main__":
     try:
-        check(Path(sys.argv[1]), [Path(path) for path in sys.argv[2:]])
+        mobile = sys.argv[1] == "--mobile"
+        arm = mobile or sys.argv[1] == "--hpcarm"
+        args = sys.argv[2:] if arm else sys.argv[1:]
+        check(Path(args[0]), [Path(path) for path in args[1:]], arm, mobile)
     except (OSError, ValueError, struct.error) as error:
         sys.exit(str(error))

@@ -1,7 +1,7 @@
 CE_CABWIZ = C:\evc3\cd2\HPC30SDK\APPINST\BIN\CABWIZ.EXE
 CAB_STAGE = $(OUT)/cab
-CE_CAB = $(OUT)/pWhelk-ce-sh3.cab
-CE_ZIP = $(OUT)/pWhelk-ce-sh3.zip
+CE_CAB = $(OUT)/pWhelk-ce-$(CE_TARGET).cab
+CE_ZIP = $(OUT)/pWhelk-ce-$(CE_TARGET).zip
 CE_NOTICES = $(OUT)/Licences.txt
 
 .PHONY: packages cab portable
@@ -24,7 +24,16 @@ $(CE_NOTICES): LICENSE $(LIBSSH2)/.prepared $(MBED_TLS)/.prepared ce/package.mk 
 $(CE_CAB): $(OUT)/pWhelk.exe $(CE_NOTICES) ce/pWhelk.inf ce/package.mk
 	mkdir -p "$(CAB_STAGE)"
 	rm -f "$(CAB_STAGE)/pWhelk.CAB" "$(CAB_STAGE)/err.txt"
-	cp "$(OUT)/pWhelk.exe" "$(CE_NOTICES)" ce/pWhelk.inf "$(CAB_STAGE)/"
+	cp "$(OUT)/pWhelk.exe" "$(CE_NOTICES)" "$(CAB_STAGE)/"
+ifeq ($(CE_TARGET),mobile)
+	sed -e 's/ProcessorType=10003/ProcessorType=2577/' -e 's/VersionMin=2.0/VersionMin=4.20/' \
+		-e 's/VersionMax=2.0/VersionMax=99.99/' -e 's/^Links=0,.*/Links=0,%CE11%/' ce/pWhelk.inf > "$(CAB_STAGE)/pWhelk.inf"
+else ifeq ($(CE_TARGET),hpcarm)
+	sed -e 's/ProcessorType=10003/ProcessorType=2577/' -e 's/VersionMin=2.0/VersionMin=2.11/' \
+		-e 's/VersionMax=2.0/VersionMax=3.00/' -e '/^VersionMax/a UnsupportedPlatforms="Palm PC2","PocketPC"' ce/pWhelk.inf > "$(CAB_STAGE)/pWhelk.inf"
+else
+	cp ce/pWhelk.inf "$(CAB_STAGE)/"
+endif
 	cd "$(CAB_STAGE)" && $(CE_WINE) "$(CE_CABWIZ)" pWhelk.inf /err err.txt
 	test -s "$(CAB_STAGE)/pWhelk.CAB" || { cat "$(CAB_STAGE)/err.txt"; exit 1; }
 	mv "$(CAB_STAGE)/pWhelk.CAB" "$@"

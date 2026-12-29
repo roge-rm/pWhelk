@@ -1,0 +1,10 @@
+    LoadLibraryW
+    GetProcAddressW
+    GetDeviceCaps
+    GetWindowRect
+    GetWindow
+    GetWindowLongW
+    IsWindow
+    ScreenToClient
+    ScrollWindowEx
+    SetScrollInfo

@@ -3,6 +3,13 @@
 
 #include "profiles.h"
 
+/* The Pocket PC menus can draw the shortcut tab as a square. */
+#ifdef PW_MOBILE
+#define MENU_KEY(key)
+#else
+#define MENU_KEY(key) L"\t" key
+#endif
+
 BOOL workspace_create(HWND window, HINSTANCE instance, BOOL (*open_profile)(const Profile *));
 void workspace_layout(int width, int height);
 void workspace_show(BOOL show);

@@ -5,10 +5,10 @@
 #define TERM_ROWS 36
 #define TERM_HISTORY 80
 #define TERM_PARAMS 16
-#define TERM_DEFAULT 3
-#define TERM_BOLD 16
-#define TERM_UNDERLINE 32
-#define TERM_REVERSE 64
+#define TERM_DEFAULT 7
+#define TERM_BOLD 256
+#define TERM_UNDERLINE 512
+#define TERM_REVERSE 1024
 
 typedef struct TermCell {
 	unsigned short glyph;

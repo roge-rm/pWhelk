@@ -1,3 +1,124 @@
+#ifdef PW_MOBILE
+#include <windows.h>
+#include <string.h>
+#include "remote.h"
+
+/* Connection Manager declarations from pMail. eVC 3 lacks cellcore.h. */
+typedef struct {
+	DWORD cbSize;
+	DWORD dwParams;
+	DWORD dwFlags;
+	DWORD dwPriority;
+	BOOL bExclusive;
+	BOOL bDisabled;
+	GUID guidDestNet;
+	HWND hWnd;
+	UINT uMsg;
+	LPARAM lParam;
+	ULONG ulMaxCost;
+	ULONG ulMinRcvBw;
+	ULONG ulMaxConnLatency;
+} CM_INFO;
+
+#define CM_PARAM_GUIDDESTNET    0x1
+#define CM_PRIORITY_USER        0x08000
+#define CM_STATUS_CONNECTED     0x10
+
+/* IID_DestNetInternet */
+static const GUID cm_internet = { 0x436ef144, 0xb4fb, 0x4863,
+	{ 0xa0, 0x41, 0x8f, 0x90, 0x5a, 0x62, 0xc5, 0x72 } };
+
+static HRESULT (*cm_establish)(CM_INFO *info, HANDLE *conn);
+static HRESULT (*cm_status_fn)(HANDLE conn, DWORD *status);
+static HRESULT (*cm_release)(HANDLE conn, LONG cache);
+static HANDLE cm_conn;
+static int cm_tried;
+
+static int
+cm_load(void)
+{
+	HMODULE m;
+
+	if (!cm_tried) {
+		cm_tried = 1;
+		m = LoadLibraryW(L"cellcore.dll");
+		if (m != NULL) {
+			cm_establish = (HRESULT (*)(CM_INFO *, HANDLE *))
+				GetProcAddressW(m, L"ConnMgrEstablishConnection");
+			cm_status_fn = (HRESULT (*)(HANDLE, DWORD *))GetProcAddressW(m, L"ConnMgrConnectionStatus");
+			cm_release = (HRESULT (*)(HANDLE, LONG))GetProcAddressW(m, L"ConnMgrReleaseConnection");
+			if (cm_establish == NULL || cm_status_fn == NULL || cm_release == NULL) {
+				cm_establish = NULL;
+			}
+		}
+	}
+	return cm_establish != NULL;
+}
+
+static DWORD
+cm_status(void)
+{
+	DWORD st;
+
+	st = 0;
+	if (cm_conn == NULL || cm_status_fn(cm_conn, &st) != S_OK) {
+		return 0;
+	}
+	return st;
+}
+
+/* Waiting states are 0x40-0x42 and 0x80 up; 0x20-0x3f and 0x43-0x7f are failures. */
+static int
+cm_failed(DWORD st)
+{
+	return (st >= 0x20 && st < 0x40) || (st >= 0x43 && st < 0x80);
+}
+
+static void
+cm_close(void)
+{
+	if (cm_conn != NULL) {
+		cm_release(cm_conn, 0);
+		cm_conn = NULL;
+	}
+}
+
+
+static unsigned clients;
+
+int remote_acquire(HWND window, LPCWSTR entry, DWORD *error)
+{
+	CM_INFO ci;
+	*error = 0;
+	if (!clients && cm_load()) {
+		memset(&ci, 0, sizeof ci);
+		ci.cbSize = sizeof ci;
+		ci.dwParams = CM_PARAM_GUIDDESTNET;
+		ci.dwPriority = CM_PRIORITY_USER;
+		ci.guidDestNet = cm_internet;
+		if (cm_establish(&ci, &cm_conn) != S_OK)
+			cm_conn = NULL;
+	}
+	++clients;
+	return REMOTE_DIALLING;
+}
+
+int remote_check(DWORD *error)
+{
+	DWORD state = cm_status();
+	*error = 0;
+	/* A LAN may work even if the Internet destination is unavailable. */
+	if (!state || cm_failed(state))
+		cm_close();
+	return !cm_conn || state == CM_STATUS_CONNECTED ? REMOTE_UP : REMOTE_DIALLING;
+}
+
+void remote_release(void)
+{
+	if (clients && !--clients)
+		cm_close();
+}
+#else
 #include <windows.h>
 #include <ras.h>
 #include <raserror.h>
@@ -137,8 +258,14 @@ void remote_release(void)
 {
 	if (!clients || --clients)
 		return;
-	if (owned)
+	if (owned) {
+#ifdef _ARM_
+		/* The Jornada can hang in RasHangUp while TCP finishes closing the last sockets. */
+		Sleep(500);
+#endif
 		stop_owned();
+	}
 	connection = NULL;
 	owned = FALSE;
 }
+#endif

@@ -1,3 +1,6 @@
+#ifdef PW_MOBILE
+#include "../mobile.h"
+#endif
 #include <windows.h>
 #include "dialog.h"
 #include "client.h"
@@ -45,6 +48,22 @@ static HWND control(HWND dialog, LPCWSTR type, LPCWSTR text, DWORD style, int id
 		dialog, (HMENU)id, app_instance, NULL);
 }
 
+#ifdef PW_MOBILE
+static void prompt_layout(HWND d)
+{
+	RECT r;
+	int m = WM_S(5), h = WM_S(24), y = WM_S(80);
+	GetClientRect(d, &r);
+	r.right -= GetSystemMetrics(SM_CXVSCROLL);
+	MoveWindow(GetDlgItem(d, 11), m, m, r.right - 2*m, y - 2*m, TRUE);
+	MoveWindow(GetDlgItem(d, 10), m, y, r.right - 2*m, current->choices ? WM_S(112) : h, TRUE);
+	y += h + m;
+	MoveWindow(GetDlgItem(d, IDOK), m, y, r.right / 2 - 2*m, h, TRUE);
+	MoveWindow(GetDlgItem(d, IDCANCEL), r.right / 2, y, r.right / 2 - m, h, TRUE);
+	wm_scroll_set(d, y + h + m);
+}
+#endif
+
 static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
 {
 	static const WCHAR *const methods[] = {L"Password", L"Keyboard-interactive", L"Encrypted key file"};
@@ -52,10 +71,22 @@ static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wparam, LPARA
 	int index;
 
 	(void)lparam;
+#ifdef PW_MOBILE
+	if (wm_dialog_msg(dialog, message, wparam, lparam))
+		return TRUE;
+#endif
 	switch (message) {
+#ifdef PW_MOBILE
+	case WM_SIZE:
+		if (GetDlgItem(dialog, 10)) {
+			prompt_layout(dialog);
+			wm_scroll_to(dialog, GetFocus());
+		}
+		return FALSE;
+#endif
 	case WM_INITDIALOG:
 		SetWindowTextW(dialog, current->title);
-		if (!control(dialog, L"STATIC", current->label, 0, 0, 8, 7, 320, 46) ||
+		if (!control(dialog, L"STATIC", current->label, 0, 11, 8, 7, 320, 46) ||
 		    !control(dialog, L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, 162, 87, 72, 22) ||
 		    !control(dialog, L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL, 249, 87, 72, 22)) {
 			EndDialog(dialog, IDCANCEL);
@@ -79,8 +110,12 @@ static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wparam, LPARA
 		}
 		if (!entry)
 			EndDialog(dialog, IDCANCEL);
-		else
+		else {
+#ifdef PW_MOBILE
+			prompt_layout(dialog);
+#endif
 			SetFocus(entry);
+		}
 		return FALSE;
 	case WM_COMMAND:
 		if (LOWORD(wparam) == IDOK) {

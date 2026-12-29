@@ -1,3 +1,6 @@
+#ifdef PW_MOBILE
+#include "mobile.h"
+#endif
 #include <windows.h>
 #include <commctrl.h>
 #include "workspace.h"
@@ -18,6 +21,13 @@ enum {
 
 /* Six digits, for 115200 baud. */
 #define PORT_TEXT 7
+#ifdef PW_MOBILE
+#define GROUP_MSG(op) CB_##op
+#define GROUP_TEXT CB_GETLBTEXT
+#else
+#define GROUP_MSG(op) LB_##op
+#define GROUP_TEXT LB_GETTEXT
+#endif
 
 static const WCHAR *const slot_names[] = {L"\\pWhelk\\profiles.a", L"\\pWhelk\\profiles.b"};
 static const WCHAR *const protocols[] = {L"Telnet", L"Raw TCP", L"SSH", L"Serial"};
@@ -147,7 +157,7 @@ static int selected_profile(void)
 
 static void refresh_list(int select)
 {
-	int view = SendMessageW(group, LB_GETCURSEL, 0, 0);
+	int view = SendMessageW(group, GROUP_MSG(GETCURSEL), 0, 0);
 	int row = 0;
 	unsigned i, index;
 	LVITEMW cell;
@@ -155,7 +165,7 @@ static void refresh_list(int select)
 	const Profile *item;
 
 	if (view >= 2)
-		SendMessageW(group, LB_GETTEXT, view, (LPARAM)current);
+		SendMessageW(group, GROUP_TEXT, view, (LPARAM)current);
 	SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
 	for (i = 0; i < profiles.count; ++i) {
 		if (view == VIEW_RECENT && !profiles.recent[i])
@@ -196,23 +206,23 @@ static void refresh_groups(void)
 	WCHAR previous[PROFILE_GROUP];
 	const WCHAR *name;
 
-	SendMessageW(group, LB_RESETCONTENT, 0, 0);
-	SendMessageW(group, LB_ADDSTRING, 0, (LPARAM)L"All");
-	SendMessageW(group, LB_ADDSTRING, 0, (LPARAM)L"Recent");
+	SendMessageW(group, GROUP_MSG(RESETCONTENT), 0, 0);
+	SendMessageW(group, GROUP_MSG(ADDSTRING), 0, (LPARAM)L"All");
+	SendMessageW(group, GROUP_MSG(ADDSTRING), 0, (LPARAM)L"Recent");
 	for (i = 0; i < profiles.count; ++i) {
 		name = profiles.items[i].group;
 		if (!*name)
 			continue;
-		count = SendMessageW(group, LB_GETCOUNT, 0, 0);
+		count = SendMessageW(group, GROUP_MSG(GETCOUNT), 0, 0);
 		for (row = 2; row < count; ++row) {
-			SendMessageW(group, LB_GETTEXT, row, (LPARAM)previous);
+			SendMessageW(group, GROUP_TEXT, row, (LPARAM)previous);
 			if (equal_text(name, previous))
 				break;
 		}
 		if (row == count)
-			SendMessageW(group, LB_ADDSTRING, 0, (LPARAM)name);
+			SendMessageW(group, GROUP_MSG(ADDSTRING), 0, (LPARAM)name);
 	}
-	SendMessageW(group, LB_SETCURSEL, profiles.view, 0);
+	SendMessageW(group, GROUP_MSG(SETCURSEL), profiles.view, 0);
 }
 
 static HWND make_control(HWND window, LPCWSTR type, LPCWSTR text, DWORD style,
@@ -231,6 +241,28 @@ static void fill_combo(HWND control, const WCHAR *const *items, int count, int i
 	SendMessageW(control, CB_SETCURSEL, index, 0);
 }
 
+#ifdef PW_MOBILE
+static void editor_layout(HWND d)
+{
+	RECT r;
+	int i, y = WM_S(4), left = WM_S(76), margin = WM_S(4);
+	int h = WM_S(23), gap = WM_S(3);
+	GetClientRect(d, &r);
+	r.right -= GetSystemMetrics(SM_CXVSCROLL);
+	for (i = 0; i < 7; ++i) {
+		if (!(GetWindowLongW(fields[i], GWL_STYLE) & WS_VISIBLE))
+			continue;
+		MoveWindow(labels[i], margin, y + gap, left - margin, h, TRUE);
+		MoveWindow(fields[i], left, y, r.right - left - margin,
+			h + ((i == 1 || i == 6) ? WM_S(96) : 0), TRUE);
+		y += h + gap;
+	}
+	MoveWindow(okay, margin, y, r.right / 2 - 2 * margin, h, TRUE);
+	MoveWindow(cancel, r.right / 2, y, r.right / 2 - margin, h, TRUE);
+	wm_scroll_set(d, y + h + margin);
+}
+#endif
+
 static void editor_page(BOOL show_options)
 {
 	int i;
@@ -245,9 +277,16 @@ static void editor_page(BOOL show_options)
 	for (i = 0; i < 8; ++i) {
 		show = show_options ? (i == 7 && !serial) || (i == 6 && !ssh) : i < 6 && (!quick || (i >= 1 && (i <= 3 || i == 5))) &&
 		                                  (i != 5 || ssh);
+#ifdef PW_MOBILE
+		show = i < 7 && (i != 6 || !ssh) && (i != 5 || ssh) && (!quick || (i != 0 && i != 4));
+#endif
 		ShowWindow(fields[i], show ? SW_SHOW : SW_HIDE);
 		ShowWindow(labels[i], show ? SW_SHOW : SW_HIDE);
 	}
+#ifdef PW_MOBILE
+	ShowWindow(options_button, SW_HIDE);
+	editor_layout(GetParent(fields[1]));
+#endif
 	SetWindowTextW(options_button, options ? L"&Connection..." : L"&Options...");
 }
 
@@ -286,6 +325,8 @@ static BOOL read_editor(HWND dialog)
 
 static BOOL CALLBACK editor(HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam)
 {
+	static WCHAR network_host[PROFILE_HOST], serial_host[PROFILE_HOST];
+	static int last_type;
 	static const WCHAR *const titles[] = {
 		L"&Name", L"&Type", L"&Host", L"&Port", L"&Group", L"&User", L"&Line ending", L"&Dial entry"
 	};
@@ -298,11 +339,26 @@ static BOOL CALLBACK editor(HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam)
 	int i, y, type;
 	BOOL combo;
 
+#ifdef PW_MOBILE
+	if (wm_dialog_msg(dialog, msg, wparam, lparam))
+		return TRUE;
+#endif
 	switch (msg) {
+#ifdef PW_MOBILE
+	case WM_SIZE:
+		if (GetDlgItem(dialog, IDCANCEL) && fields[1]) {
+			editor_layout(dialog);
+			wm_scroll_to(dialog, GetFocus());
+		}
+		return FALSE;
+#endif
 	case WM_INITDIALOG:
 		SetWindowTextW(dialog, (LPCWSTR)lparam);
 		wsprintfW(port, L"%lu", editing.protocol == PROTO_SERIAL ? profile_baud(editing.port) :
 			(unsigned long)editing.port);
+		last_type = editing.protocol;
+		network_host[0] = 0;
+		serial_host[0] = 0;
 		values[0] = editing.name;
 		values[2] = editing.host;
 		values[3] = port;
@@ -348,11 +404,18 @@ static BOOL CALLBACK editor(HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam)
 			if (HIWORD(wparam) == CBN_SELCHANGE) {
 				type = SendMessageW(fields[1], CB_GETCURSEL, 0, 0);
 				GetWindowTextW(fields[3], port, PORT_TEXT);
+				if (type == last_type)
+					return TRUE;
+				if (last_type == PROTO_SERIAL) {
+					GetWindowTextW(fields[2], serial_host, PROFILE_HOST);
+					SetWindowTextW(fields[2], network_host);
+					port[0] = 0;
+				}
+				last_type = type;
 				if (type == PROTO_SERIAL) {
 					SetWindowTextW(fields[3], L"9600");
-					GetWindowTextW(fields[2], editing.host, PROFILE_HOST);
-					if (!editing.host[0])
-						SetWindowTextW(fields[2], L"COM1:");
+					GetWindowTextW(fields[2], network_host, PROFILE_HOST);
+					SetWindowTextW(fields[2], serial_host[0] ? serial_host : L"COM1:");
 				} else if (!port[0] || equal_text(port, L"22") || equal_text(port, L"23") ||
 				    equal_text(port, L"9600") || equal_text(port, L"115200"))
 					SetWindowTextW(fields[3], type == PROTO_SSH ? L"22" : L"23");
@@ -409,7 +472,7 @@ static void connect_selected(HWND window)
 
 static void select_view(HWND window, int view)
 {
-	SendMessageW(group, LB_SETCURSEL, view, 0);
+	SendMessageW(group, GROUP_MSG(SETCURSEL), view, 0);
 	refresh_list(-1);
 	if (profiles.view != view) {
 		profiles.view = (unsigned short)view;
@@ -539,11 +602,19 @@ BOOL workspace_command(HWND window, WPARAM command)
 		vault_options(window);
 		return TRUE;
 	case ID_ABOUT:
-		MessageBoxW(window, L"pWhelk " PWHELK_VERSION L"\r\nWindows CE 2.0, HP 360LX", L"About pWhelk", MB_OK);
+		MessageBoxW(window, L"pWhelk " PWHELK_VERSION L"\r\n"
+#ifdef PW_MOBILE
+			L"Windows Mobile",
+#elif defined(_ARM_)
+			L"Windows CE 2.11 and 3.0, StrongARM",
+#else
+			L"Windows CE 2.0, HP 360LX",
+#endif
+			L"About pWhelk", MB_OK);
 		return TRUE;
 	case ID_GROUP:
 		if (HIWORD(command) == LBN_SELCHANGE) {
-			int view = SendMessageW(group, LB_GETCURSEL, 0, 0);
+			int view = SendMessageW(group, GROUP_MSG(GETCURSEL), 0, 0);
 			if (view == VIEW_ALL || view == VIEW_RECENT)
 				select_view(window, view);
 			else
@@ -674,11 +745,19 @@ HMENU workspace_session_menu(void)
 static HMENU make_menu(void)
 {
 	HMENU menu = CreateMenu();
+#ifdef PW_MOBILE
+	HMENU extra;
+#else
+	HMENU extra = menu;
+#endif
 	HMENU file = CreatePopupMenu(), connection = CreatePopupMenu();
 	HMENU view = CreatePopupMenu(), help = CreatePopupMenu();
 
-	AppendMenuW(file, MF_STRING, ID_NEW, L"&New Connection...\tCtrl+N");
-	AppendMenuW(file, MF_STRING, ID_QUICK, L"&Quick Connect...\tCtrl+L");
+#ifdef PW_MOBILE
+	extra = file;
+#endif
+	AppendMenuW(file, MF_STRING, ID_NEW, L"&New Connection..." MENU_KEY(L"Ctrl+N"));
+	AppendMenuW(file, MF_STRING, ID_QUICK, L"&Quick Connect..." MENU_KEY(L"Ctrl+L"));
 	AppendMenuW(file, MF_STRING, ID_IMPORT, L"&Import Connection...");
 	AppendMenuW(file, MF_STRING, ID_EXPORT, L"&Export Connection...");
 	AppendMenuW(file, MF_SEPARATOR, 0, NULL);
@@ -694,12 +773,17 @@ static HMENU make_menu(void)
 	AppendMenuW(view, MF_STRING, ID_ALL, L"&All");
 	AppendMenuW(view, MF_STRING, ID_RECENT, L"&Recent");
 	AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About pWhelk");
+#ifdef PW_MOBILE
+	AppendMenuW(menu, MF_POPUP, (UINT)file, L"File");
+	AppendMenuW(menu, MF_POPUP, (UINT)connection, L"Connection");
+#else
 	AppendMenuW(menu, MF_POPUP, (UINT)file, L"&File");
 	AppendMenuW(menu, MF_POPUP, (UINT)connection, L"&Connection");
-	AppendMenuW(menu, MF_POPUP, (UINT)view, L"&View");
+#endif
+	AppendMenuW(extra, MF_POPUP, (UINT)view, L"&View");
 	sessions_menu = CreatePopupMenu();
-	AppendMenuW(menu, MF_POPUP, (UINT)sessions_menu, L"&Sessions");
-	AppendMenuW(menu, MF_POPUP, (UINT)help, L"&Help");
+	AppendMenuW(extra, MF_POPUP, (UINT)sessions_menu, L"&Sessions");
+	AppendMenuW(extra, MF_POPUP, (UINT)help, L"&Help");
 	return menu;
 }
 
@@ -707,25 +791,38 @@ BOOL workspace_create(HWND window, HINSTANCE instance, BOOL (*open_profile)(cons
 {
 	static const WCHAR *const headers[] = {L"Name", L"Type", L"Host"};
 	static const int widths[] = {180, 65, 220};
+#ifndef PW_MOBILE
 	static const int commands[] = {ID_NEW, ID_EDIT, ID_CONNECT_PROFILE};
 	static TBBUTTON buttons[3];
+	int bitmap;
+#endif
 	static LVCOLUMNW column;
-	int i, bitmap;
+	int i;
 
 	app = instance;
 	connect_profile = open_profile;
 	if (!open_profiles(window))
 		return FALSE;
 	InitCommonControls();
+#ifdef PW_MOBILE
+	bar = wm_bar(window, make_menu());
+#else
 	bar = CommandBar_Create(app, window, 190);
+#endif
 	status = CreateStatusWindowW(WS_CHILD | WS_VISIBLE, L"", window, 191);
+#ifdef PW_MOBILE
+	group = make_control(window, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+	                     ID_GROUP, 0, 0, 0, 0);
+#else
 	group = make_control(window, L"LISTBOX", L"", WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY,
 	                     ID_GROUP, 0, 0, 0, 0);
+#endif
 	list = make_control(window, WC_LISTVIEWW, L"", WS_TABSTOP | WS_BORDER | LVS_REPORT |
 	                    LVS_SINGLESEL | LVS_SHOWSELALWAYS, ID_LIST, 0, 0, 0, 0);
 	if (!bar || !status || !group || !list)
 		return FALSE;
 	list_proc = (WNDPROC)SetWindowLongW(list, GWL_WNDPROC, (LONG)connection_list);
+#ifndef PW_MOBILE
 	if (!CommandBar_InsertMenubarEx(bar, NULL, (LPTSTR)make_menu(), 0))
 		return FALSE;
 	bitmap = CommandBar_AddBitmap(bar, app, 101, 4, 16, 16);
@@ -740,6 +837,7 @@ BOOL workspace_create(HWND window, HINSTANCE instance, BOOL (*open_profile)(cons
 	}
 	if (!CommandBar_AddAdornments(bar, 0, 0))
 		return FALSE;
+#endif
 	SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT);
 	for (i = 0; i < 3; ++i) {
 		column.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -757,22 +855,54 @@ void workspace_layout(int width, int height)
 	int top, bottom, parts[2];
 	RECT size;
 
+#ifdef PW_MOBILE
+	top = 0;
+#else
 	top = CommandBar_Height(bar);
+#endif
 	SendMessageW(status, WM_SIZE, 0, 0);
 	GetClientRect(status, &size);
 	bottom = height - size.bottom;
+	#ifdef PW_MOBILE
+	parts[0] = width / 2;
+#else
 	parts[0] = width - (width >> 2);
+#endif
 	parts[1] = -1;
 	SendMessageW(status, SB_SETPARTS, 2, (LPARAM)parts);
+#ifdef PW_MOBILE
+	MoveWindow(group, 0, top, width, WM_S(120), TRUE);
+	top += WM_S(25);
+	MoveWindow(list, 0, top, width, bottom - top, TRUE);
+	GetClientRect(list, &size);
+	SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, size.right * 40 / 100);
+	SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, size.right / 4);
+	SendMessageW(list, LVM_SETCOLUMNWIDTH, 2, size.right * 35 / 100);
+#else
 	MoveWindow(group, 0, top, 111, bottom - top, TRUE);
 	MoveWindow(list, 112, top, width - 112, bottom - top, TRUE);
+#ifdef _ARM_
+	GetClientRect(list, &size);
+	if (size.right > 65) {
+		int name = (size.right - 65) * 45 / 100;
+		SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, name);
+		SendMessageW(list, LVM_SETCOLUMNWIDTH, 2, size.right - 65 - name);
+	}
+#endif
+#endif
 }
 
 void workspace_show(BOOL show)
 {
 	int command = show ? SW_SHOW : SW_HIDE;
 
+#ifdef PW_MOBILE
+	ShowWindow(bar, command);
+	if (show)
+		wm_fit(GetParent(list), bar);
+#else
 	CommandBar_Show(bar, show);
+#endif
 	ShowWindow(status, command);
 	ShowWindow(group, command);
 	ShowWindow(list, command);

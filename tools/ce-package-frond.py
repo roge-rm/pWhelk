@@ -18,6 +18,21 @@ def check_install(frond, session, work, card):
                             and im.getpixel((112, 140)) < 64 and im.getpixel((113, 140)) > 191)
     row_box = (115, 46, 290, 64)
 
+    def wait_for_app(test, label):
+        # Wake the 360LX without typing into the connection list.
+        next_key = time.monotonic() + 8
+
+        def ready(im):
+            nonlocal next_key
+            if test(im):
+                return True
+            if time.monotonic() >= next_key:
+                emu.keys('shift')
+                next_key = time.monotonic() + 8
+            return False
+
+        return emu.until(ready, label, 100)
+
     def start():
         emu.tap(22, 228)
         emu.until(lambda im: dark(im, (0, 120, 120, 212)) !=
@@ -72,7 +87,7 @@ def check_install(frond, session, work, card):
         emu.keys('up', 'up', 'up')
         emu.shot('cab-shortcut.png')
         emu.keys('enter')
-        empty = emu.until(workspace, 'pWhelk from Programs', 60)
+        empty = wait_for_app(workspace, 'pWhelk from Programs')
         emu.shot('cab-workspace.png')
         print('CAB installed and pWhelk opened from the keyboard.', flush=True)
 
@@ -89,8 +104,8 @@ def check_install(frond, session, work, card):
         emu.until(runner.ce_desktop, 'desktop before upgrade', 30)
         install('upgrade.cab', reinstall=True)
         run('"\\Program Files\\pWhelk\\pWhelk.exe"')
-        emu.until(lambda im: workspace(im) and dark(im, row_box) > dark(empty, row_box) + 60,
-                  'retained connection after upgrade', 30)
+        wait_for_app(lambda im: workspace(im) and dark(im, row_box) > dark(empty, row_box) + 60,
+                     'retained connection after upgrade')
         emu.shot('cab-retained-profile.png')
         emu.keys('enter')
         emu.until(lambda im: dark(im, (0, 55, 640, 180)) > 70000,

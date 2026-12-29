@@ -19,12 +19,12 @@ def add_frond_options(parser):
     parser.add_argument('--frond', default=os.environ.get('PWHELK_FROND', 'frond'),
                         help='Frond executable (default: PWHELK_FROND or frond on PATH)')
     parser.add_argument('--session', type=pathlib.Path, default=os.environ.get('PWHELK_FROND_SESSION'),
-                        help='saved HP 360LX .frond session (default: PWHELK_FROND_SESSION)')
+                        help='saved Windows CE .frond session (default: PWHELK_FROND_SESSION)')
 
 
 def frond_inputs(parser, args):
     if args.session is None or not args.session.is_file():
-        parser.error('provide a saved HP 360LX .frond file with --session or PWHELK_FROND_SESSION')
+        parser.error('provide a saved Windows CE .frond file with --session or PWHELK_FROND_SESSION')
     executable = shutil.which(args.frond)
     if executable is None:
         parser.error('provide the Frond executable with --frond or PWHELK_FROND')
@@ -32,9 +32,9 @@ def frond_inputs(parser, args):
 
 
 class CeEmu:
-    """An HP 360LX in a private work folder, driven through its Frond control socket."""
+    """A Windows CE guest in a private work folder, driven through its Frond control socket."""
 
-    def __init__(self, frond, session, run, extra=()):
+    def __init__(self, frond, session, run, extra=(), uncapped=True):
         self.run = run
         self.dir = run / 'ce'
         self.dir.mkdir()
@@ -43,7 +43,7 @@ class CeEmu:
         sockpath = self.dir / 'ctl.sock'
         env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
         cmd = [str(frond), str(session), '--work-folder', str(work),
-               '--window-hidden', '--no-sound', '--speed', 'uncapped',
+               '--window-hidden', '--no-sound', *(['--speed', 'uncapped'] if uncapped else []),
                '--desktop-socket', str(sockpath), *extra]
         if shutil.which('heavy'):
             cmd = ['heavy', 'emulator', *cmd]

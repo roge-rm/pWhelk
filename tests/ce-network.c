@@ -1,11 +1,17 @@
 #include <windows.h>
+#ifdef PW_MOBILE
+#include "mobile.h"
+#else
 #include <ras.h>
+#endif
 #include "remote.h"
 #include "transport.h"
 
 static Transport first, second;
 static Profile profile;
+#ifndef PW_MOBILE
 static WCHAR dial_name[] = L"pWhelk network test";
+#endif
 static HANDLE log_file;
 static unsigned short tool_echo_port, tool_remote_port;
 static Route route_plan;
@@ -47,6 +53,7 @@ static void pump(void)
 	Sleep(10);
 }
 
+#ifndef PW_MOBILE
 static BOOL create_entry(void)
 {
 	static RASENTRY entry;
@@ -68,6 +75,7 @@ static BOOL create_entry(void)
 	return RasSetEntryProperties(NULL, dial_name, (LPBYTE)&entry, sizeof entry, NULL, 0) == 0;
 }
 
+#endif
 static BOOL exchange(Transport *transport, HWND window, const char *reply, Transport *other)
 {
 	unsigned char data[32], junk[32];
@@ -117,6 +125,7 @@ static BOOL exchange(Transport *transport, HWND window, const char *reply, Trans
 	return FALSE;
 }
 
+#ifndef PW_MOBILE
 static HRASCONN connected_link(void)
 {
 	RASCONN active[4];
@@ -175,6 +184,7 @@ done:
 	return result;
 }
 
+#endif
 static BOOL copy_test_file(LPCWSTR from, LPCWSTR to)
 {
 	HANDLE input, output;
@@ -622,11 +632,16 @@ static BOOL run(HWND window)
 {
 	HANDLE file;
 	unsigned char port[5];
-	DWORD count, error;
+	DWORD count;
 	int index;
 	static const WCHAR address[] = L"10.0.2.2";
 	static const WCHAR dns_name[] = L"cancelled.invalid";
+	DWORD error;
+#ifdef PW_MOBILE
+	DWORD start;
+#else
 	HRASCONN own;
+#endif
 
 	file = CreateFileW(L"\\Storage Card\\network.cfg", GENERIC_READ, FILE_SHARE_READ,
 		NULL, OPEN_EXISTING, 0, NULL);
@@ -640,13 +655,15 @@ static BOOL run(HWND window)
 	profile.port = ((unsigned short)port[0] << 8) | port[1];
 	for (index = 0; index < sizeof address / sizeof address[0]; ++index)
 		profile.host[index] = address[index];
-	for (index = 0; index < sizeof dial_name / sizeof dial_name[0]; ++index)
-		profile.dial[index] = dial_name[index];
 	if (port[4] == 9)
 		return serial_check(window);
+#ifndef PW_MOBILE
+	for (index = 0; index < sizeof dial_name / sizeof dial_name[0]; ++index)
+		profile.dial[index] = dial_name[index];
 	if (!create_entry())
 		return FALSE;
 
+#endif
 	if (port[4] == 5) {
 		tool_echo_port = ((unsigned short)port[2] << 8) | port[3];
 		file = CreateFileW(L"\\Storage Card\\tools.bin", GENERIC_READ, FILE_SHARE_READ, NULL,
@@ -683,10 +700,16 @@ static BOOL run(HWND window)
 
 	if (port[4] == 1) {
 		profile.protocol = PROTO_TELNET;
+#ifdef PW_MOBILE
+		if (!exchange(&first, window, "Done", NULL))
+			return FALSE;
+		transport_close(&first, L"Done");
+#else
 		if (!borrowed_check(window))
 			return FALSE;
-		log_line("Telnet and NAWS exchange passed.");
 		log_line("Borrowed link stayed connected after the session closed.");
+#endif
+		log_line("Telnet and NAWS exchange passed.");
 		return TRUE;
 	}
 
@@ -696,18 +719,24 @@ static BOOL run(HWND window)
 		return FALSE;
 	}
 	log_line("Raw exchange passed.");
+#ifndef PW_MOBILE
 	own = connected_link();
 	log_line(still_connected(own) ? "Owned link is up." : "Could not identify the owned link.");
+#endif
 	if (port[4] == 0) {
-		if (remote_acquire(window, dial_name, &error) != REMOTE_DIALLING)
+		if (remote_acquire(window, profile.dial, &error) != REMOTE_DIALLING)
 			return FALSE;
 		transport_close(&first, L"Done");
+#ifndef PW_MOBILE
 		if (!still_connected(own))
 			return FALSE;
+#endif
 		remote_release();
+#ifndef PW_MOBILE
 		if (!wait_down(own))
 			return FALSE;
 		log_line("Shared owned link stayed up for the second reference and closed afterward.");
+#endif
 	} else {
 		profile.protocol = PROTO_TELNET;
 		profile.port = ((unsigned short)port[2] << 8) | port[3];
@@ -717,19 +746,32 @@ static BOOL run(HWND window)
 		}
 		log_line("Telnet and NAWS exchange passed.");
 		transport_close(&first, L"Done");
+#ifndef PW_MOBILE
 		if (!still_connected(own))
 			return FALSE;
 		log_line("Shared owned link stayed up for the second session.");
+#endif
 		transport_close(&second, L"Done");
+#ifndef PW_MOBILE
 		if (!wait_down(own))
 			return FALSE;
 		log_line("Owned link closed after the last session.");
+#endif
 	}
 
 	profile.dial[0] = 0;
 	for (index = 0; index < sizeof dns_name / sizeof dns_name[0]; ++index)
 		profile.host[index] = dns_name[index];
-	if (!transport_open(&first, window, &profile, 91, 16) || first.state != TRANSPORT_RESOLVING)
+	if (!transport_open(&first, window, &profile, 91, 16))
+		return FALSE;
+#ifdef PW_MOBILE
+	start = GetTickCount();
+	while (first.state == TRANSPORT_DIALLING && GetTickCount() - start < 40000) {
+		pump();
+		transport_poll(&first, port, sizeof port);
+	}
+#endif
+	if (first.state != TRANSPORT_RESOLVING)
 		return FALSE;
 	transport_close(&first, L"Cancelled");
 	if (first.state != TRANSPORT_CLOSED || transport_poll(&first, port, sizeof port) != 0)
@@ -759,6 +801,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		CREATE_ALWAYS, 0, NULL);
 	if (log_file == INVALID_HANDLE_VALUE)
 		return 1;
+#ifdef PW_MOBILE
+	wm_init(instance);
+#endif
 	ssh_set_instance(instance);
 	passed = run(window);
 	if (first.state != TRANSPORT_CLOSED)

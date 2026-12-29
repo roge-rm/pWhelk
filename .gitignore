@@ -16,3 +16,6 @@ PLAN.md
 .env
 .env.*
 ssh-seed.bin
+
+# Palm per-device seed database
+[Pp][Ww]helk[Ss]eed.pdb

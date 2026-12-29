@@ -231,7 +231,6 @@ static void restore_cursor(Terminal *term, TermScreen *page)
 
 static void sgr(Terminal *term)
 {
-	static const unsigned char grey[8] = {0, 1, 2, 3, 1, 2, 2, 3};
 	int i, p;
 
 	for (i = 0; i < term->count; ++i) {
@@ -251,17 +250,17 @@ static void sgr(Terminal *term)
 		else if (p == 27)
 			term->style &= ~TERM_REVERSE;
 		else if (p == 39)
-			term->style = (term->style & ~3) | TERM_DEFAULT;
+			term->style = (term->style & ~15) | TERM_DEFAULT;
 		else if (p == 49)
-			term->style &= ~12;
+			term->style &= ~240;
 		else if (p >= 30 && p <= 37)
-			term->style = (term->style & ~3) | grey[p - 30];
+			term->style = (term->style & ~15) | (p - 30);
 		else if (p >= 40 && p <= 47)
-			term->style = (term->style & ~12) | (grey[p - 40] << 2);
+			term->style = (term->style & ~240) | ((p - 40) << 4);
 		else if (p >= 90 && p <= 97)
-			term->style = (term->style & ~3) | limit(grey[p - 90] + 1, 0, 3);
+			term->style = (term->style & ~15) | (p - 90 + 8);
 		else if (p >= 100 && p <= 107)
-			term->style = (term->style & ~12) | (limit(grey[p - 100] + 1, 0, 3) << 2);
+			term->style = (term->style & ~240) | ((p - 100 + 8) << 4);
 		else if ((p == 38 || p == 48) && i + 1 < term->count) {
 			if (term->params[i + 1] == 5)
 				i += 2;

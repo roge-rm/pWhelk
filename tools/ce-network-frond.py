@@ -4,6 +4,7 @@
 import argparse
 import pathlib
 import socket
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -60,10 +61,92 @@ def serve(listeners, telnet_peer, result, stop):
             connection.close()
 
 
-def guest(frond, session, binary, work, ports, mode):
+def card_log(emu, work):
+    after = work / 'after.img'
+    emu.must('cf-eject')
+    emu.must('cf-export', str(after))
+    return subprocess.check_output(['mtype', '-i', f'{after}@@1M', '::/netcheck.txt'], text=True)
+
+
+def jornada_run(emu, command):
+    # Jornada scan codes differ from the 360LX. Windows+R opens the Run dialog.
+    keys = dict(zip('abcdefghijklmnopqrstuvwxyz',
+                    (134, 150, 148, 136, 123, 137, 138, 139, 128, 140, 141, 142, 152,
+                     151, 129, 130, 121, 124, 135, 125, 127, 149, 122, 147, 126, 146)))
+    keys.update({'\\': 131, ' ': 161, '.': 154, '-': 117})
+    emu.replay(['0 key-down 158', '60 key-down 124', '140 key-up 124', '200 key-up 158'])
+    time.sleep(3)
+    events = []
+    for char in command:
+        chord = [145, 144] if char == '"' else [keys[char]]
+        for key in chord:
+            events.append(f'{len(events)*80} key-down {key}')
+        for key in reversed(chord):
+            events.append(f'{len(events)*80} key-up {key}')
+    emu.replay(events)
+    time.sleep(1)
+    emu.replay(['0 key-down 132', '120 key-up 132'])
+
+
+def jornada_guest(frond, session, work, card):
+    emu = runner.CeEmu(frond, session, work, extra=['--serial', 'modem', '--emulated-time'],
+                       uncapped=False)
+    try:
+        time.sleep(4)
+        # Turn up the display brightness in this copy of the session.
+        jornada_run(emu, 'setting.exe')
+        time.sleep(3)
+        emu.tap(122, 114)
+        time.sleep(1)
+        emu.tap(516, 17)
+        time.sleep(2)
+        emu.must('cf-insert', str(card))
+        time.sleep(4)
+        jornada_run(emu, r'"\storage card\ce-network-test.exe"')
+        # Keep the idle desktop awake while the test runs in a hidden window.
+        deadline = time.monotonic() + 150
+        while time.monotonic() < deadline:
+            time.sleep(4)
+            im = emu.frame()
+            if (runner.ce_dark(im, (245, 72, 344, 90)) > 950 and
+                    sum(im.crop((246, 95, 392, 140)).histogram()[170:235]) > 4000):
+                break
+            emu.replay(['0 key-down 145', '120 key-up 145'])
+        return card_log(emu, work)
+    finally:
+        emu.quit()
+
+
+def guest(frond, session, binary, work, ports, mode, mobile, jornada):
     config = work / 'network.cfg'
     config.write_bytes(struct.pack('!2HB', ports[0], ports[-1], mode))
+    if mobile:
+        # Device Emulator mounts this folder as the storage card at boot.
+        card = work / 'card'
+        (card / '2577').mkdir(parents=True)
+        shutil.copyfile(binary, card / '2577/autorun.exe')
+        config.rename(card / config.name)
+        log = card / 'netcheck.txt'
+        emu = runner.CeEmu(frond, session, work, extra=[
+            '--mde-folder', str(card), '--mde-network', 'ne2000'])
+        try:
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                if log.exists():
+                    result = log.read_text()
+                    if 'Network test' in result:
+                        return result
+                time.sleep(0.5)
+            raise TimeoutError('Windows Mobile network test did not finish')
+        finally:
+            emu.quit()
+
     card = work / 'card.img'
+    if jornada:
+        local = work / 'ce-network-test.exe'
+        shutil.copyfile(binary, local)
+        runner.ce_card(card, [local, config])
+        return jornada_guest(frond, session, work, card)
     runner.ce_card(card, [binary, config])
     emu = runner.CeEmu(frond, session, work, extra=['--serial', 'modem'])
     try:
@@ -83,12 +166,8 @@ def guest(frond, session, binary, work, ports, mode):
             emu.until(lambda im: 3800 < runner.ce_dark(im, (150, 26, 640, 210)) < 8000,
                       'network result', 120)
         finally:
-            after = work / 'after.img'
-            emu.must('cf-eject')
-            emu.must('cf-export', str(after))
-            got = subprocess.run(['mtype', '-i', f'{after}@@1M', '::/netcheck.txt'],
-                                 capture_output=True, text=True, check=True)
-        return got.stdout
+            result = card_log(emu, work)
+        return result
     finally:
         emu.quit()
 
@@ -97,11 +176,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     runner.add_frond_options(parser)
     parser.add_argument('--case', choices=('raw', 'telnet', 'simultaneous', 'serial'), default='raw')
-    parser.add_argument('--binary', type=pathlib.Path, default=pathlib.Path('build/ce/ce-network-test.exe'))
+    parser.add_argument('--binary', type=pathlib.Path)
+    platform = parser.add_mutually_exclusive_group()
+    platform.add_argument('--jornada', action='store_true', help='use a Jornada 720 desktop session')
+    platform.add_argument('--mobile', action='store_true', help='use a Windows Mobile Device Emulator session')
     args = parser.parse_args()
     frond, session = runner.frond_inputs(parser, args)
     mode = 9 if args.case == 'serial' else ('raw', 'telnet', 'simultaneous').index(args.case)
-    binary = args.binary.resolve()
+    if (args.mobile or args.jornada) and mode == 9:
+        parser.error('the serial fixture needs the 360LX modem')
+    target = 'mobile' if args.mobile else 'hpcarm' if args.jornada else 'ce'
+    binary = (args.binary or pathlib.Path('build', target, 'ce-network-test.exe')).resolve()
     output = binary.parent
     peer_result = []
     stop = threading.Event()
@@ -116,7 +201,7 @@ def main():
         if server:
             server.start()
         try:
-            result = guest(frond, session, binary, run, ports or [0], mode)
+            result = guest(frond, session, binary, run, ports or [0], mode, args.mobile, args.jornada)
             (output / f'network-{args.case}.txt').write_text(result)
             print(result, end='')
         finally:

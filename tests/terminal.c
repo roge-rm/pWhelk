@@ -123,5 +123,10 @@ int main(void)
 	added = first.history_added;
 	feed(&first, "\r\n\r\n");
 	assert(first.history_count == TERM_HISTORY && first.history_added - added == 2);
+	term_reset(&first, 5, 1);
+	feed(&first, "\033[34;43mA\033[96;105mB\033[39;49mC");
+	assert(term_line(&first, 0, 0)[0].style == (4 | (3 << 4)));
+	assert(term_line(&first, 0, 0)[1].style == (14 | (13 << 4)));
+	assert(term_line(&first, 0, 0)[2].style == TERM_DEFAULT);
 	return 0;
 }

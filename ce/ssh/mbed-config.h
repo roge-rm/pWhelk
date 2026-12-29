@@ -31,6 +31,7 @@
 /* SHCL's 64-bit division is slower than the bignum fallback. */
 #define MBEDTLS_NO_UDBL_DIVISION
 
+#ifdef _SH3_
 /* SH3 bignum inner multiply, using dmulu.l. */
 unsigned long pm_sh_mla(unsigned long *d, const unsigned long *s, unsigned long n,
 	unsigned long b, unsigned long c);
@@ -44,6 +45,7 @@ unsigned long pm_sh_mla(unsigned long *d, const unsigned long *s, unsigned long 
 #define MBEDTLS_BSWAP64(x) \
 	((((uint64_t)MBEDTLS_BSWAP32((uint32_t)(x))) << 32) \
 	| (uint64_t)MBEDTLS_BSWAP32((uint32_t)((uint64_t)(x) >> 32)))
+#endif
 #define MBEDTLS_PKCS1_V15
 #define MBEDTLS_PKCS1_V21
 
